@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import Link from "next/link";
@@ -123,6 +123,11 @@ export default function ShipmentsPage() {
   const [endDate, setEndDate] = useState("");
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
+
+  // Any filter change must go back to page 1, otherwise a later page can be empty and the pager is hidden.
+  useEffect(() => {
+    setPage(1);
+  }, [search, status, type, companyId, urgentOnly, startDate, endDate]);
   const router = useRouter();
   const queryClient = useQueryClient();
   const { hasRole } = useAuth();

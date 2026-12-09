@@ -259,6 +259,7 @@ export interface DashboardApiResponse {
     totalInvoicedThisMonth: number;
     totalCollectedThisMonth: number;
     totalOutstanding: number;
+    totalCustomerCredit: number;
     overdueInvoices: number;
     pendingDocuments: number;
     shipmentsThisMonth: number;

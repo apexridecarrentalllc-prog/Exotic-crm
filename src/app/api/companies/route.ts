@@ -5,6 +5,7 @@ import { createAuditLog } from "@/lib/auth-helpers";
 import { companySchema } from "@/lib/validations";
 import { toNum } from "@/lib/utils";
 import { escapeRegex } from "@/lib/search";
+import { companyBalance, getBalanceSummary } from "@/lib/company-balance";
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 10;
@@ -41,7 +42,7 @@ async function getHandler(request: NextRequest) {
       where.isActive = isActive;
     }
 
-    const [companies, total] = await Promise.all([
+    const [companies, total, matching] = await Promise.all([
       prisma.company.findMany({
         where,
         skip: (page - 1) * limit,
@@ -53,7 +54,9 @@ async function getHandler(request: NextRequest) {
         },
       }),
       prisma.company.count({ where }),
+      prisma.company.findMany({ where, select: { id: true } }),
     ]);
+    const summary = await getBalanceSummary(matching.map((c) => c.id));
 
     const companyIds = companies.map((c) => c.id);
     const [invoiceSums, paymentSums] = await Promise.all([
@@ -63,7 +66,7 @@ async function getHandler(request: NextRequest) {
           companyId: { in: companyIds },
           status: { not: "CANCELLED" },
         },
-        _sum: { totalAmount: true, balanceAmount: true },
+        _sum: { totalAmount: true },
       }),
       prisma.payment.groupBy({
         by: ["companyId"],
@@ -77,7 +80,6 @@ async function getHandler(request: NextRequest) {
         i.companyId,
         {
           totalInvoiced: toNum(i._sum.totalAmount),
-          outstanding: toNum(i._sum.balanceAmount),
         },
       ])
     );
@@ -89,7 +91,8 @@ async function getHandler(request: NextRequest) {
       const inv = invoiceMap.get(c.id);
       const totalInvoiced = inv?.totalInvoiced ?? 0;
       const totalPaid = paymentMap.get(c.id) ?? 0;
-      const outstandingBalance = inv?.outstanding ?? 0;
+      // Net balance (advances count as received); negative = company has credit.
+      const outstandingBalance = companyBalance(totalInvoiced, totalPaid);
       return {
         id: c.id,
         name: c.name,
@@ -120,6 +123,7 @@ async function getHandler(request: NextRequest) {
       page,
       limit,
       totalPages: Math.ceil(total / limit),
+      summary,
     });
   } catch (error) {
     console.error("GET /api/companies:", error);

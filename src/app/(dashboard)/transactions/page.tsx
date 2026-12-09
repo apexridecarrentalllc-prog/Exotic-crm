@@ -59,8 +59,12 @@ async function fetchCompanies() {
   return res.json();
 }
 
-async function fetchCompanyDetail(id: string) {
-  const res = await fetch(`/api/companies/${id}`);
+async function fetchCompanyDetail(id: string, startDate?: string, endDate?: string) {
+  const sp = new URLSearchParams();
+  if (startDate) sp.set("startDate", startDate);
+  if (endDate) sp.set("endDate", endDate);
+  const qs = sp.toString();
+  const res = await fetch(`/api/companies/${id}${qs ? `?${qs}` : ""}`);
   if (!res.ok) throw new Error("Failed to fetch company");
   return res.json();
 }
@@ -125,15 +129,52 @@ export default function TransactionsPage() {
   });
 
   const { data: companyDetail } = useQuery({
-    queryKey: ["company-detail", companyLedgerId],
-    queryFn: () => fetchCompanyDetail(companyLedgerId),
+    queryKey: ["company-detail", companyLedgerId, startDate, endDate],
+    queryFn: () => fetchCompanyDetail(companyLedgerId, startDate || undefined, endDate || undefined),
     enabled: activeTab === "company" && !!companyLedgerId,
+    // Keep showing the previous numbers while new ones load, so the cards do not flash away.
+    placeholderData: (previous) => previous,
   });
+
+  // A new tab, company or date range starts again from the first page.
+  React.useEffect(() => {
+    setPage(1);
+  }, [activeTab, companyFilter, companyLedgerId, startDate, endDate]);
 
   const companyLedgerRows = React.useMemo(() => {
     if (activeTab !== "company" || !ledgerData?.data) return [];
     return ledgerData.data;
   }, [activeTab, ledgerData?.data]);
+
+  // Footer totals cover the whole selected range, not just the rows on this page.
+  const ledgerSummary = ledgerData?.summary
+    ? {
+        totalDebits: ledgerData.summary.totalInvoiced,
+        totalCredits: ledgerData.summary.totalCollected,
+        netBalance: ledgerData.summary.totalOutstanding,
+      }
+    : undefined;
+
+  const totalLedgerPages = Math.max(1, Math.ceil((ledgerData?.total ?? 0) / limit));
+  const pager =
+    (ledgerData?.total ?? 0) > limit ? (
+      <div className="flex justify-center gap-2">
+        <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+          Previous
+        </Button>
+        <span className="text-sm py-2">
+          Page {page} of {totalLedgerPages}
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={page >= totalLedgerPages}
+          onClick={() => setPage((p) => p + 1)}
+        >
+          Next
+        </Button>
+      </div>
+    ) : null;
 
   const exportUrl = React.useMemo(() => {
     const params = new URLSearchParams();
@@ -234,28 +275,11 @@ export default function TransactionsPage() {
           </div>
           <LedgerTable
             rows={ledgerData?.data ?? []}
-            summary={ledgerData?.summary ? { totalDebits: ledgerData.summary.totalInvoiced, totalCredits: ledgerData.summary.totalCollected, netBalance: ledgerData.summary.totalOutstanding } : undefined}
+            summary={ledgerSummary}
             loading={ledgerLoading}
             showGoods
           />
-          {ledgerData?.total > limit && (
-            <div className="flex justify-center gap-2">
-              <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-                Previous
-              </Button>
-              <span className="text-sm py-2">
-                Page {page} of {Math.ceil((ledgerData?.total ?? 0) / limit)}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={page >= Math.ceil((ledgerData?.total ?? 0) / limit)}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                Next
-              </Button>
-            </div>
-          )}
+          {pager}
         </TabsContent>
 
         <TabsContent value="company" className="space-y-4">
@@ -306,10 +330,10 @@ export default function TransactionsPage() {
                   </Card>
                   <Card>
                     <CardHeader className="pb-2">
-                      <CardTitle className="text-sm">Outstanding</CardTitle>
+                      <CardTitle className="text-sm">Balance</CardTitle>
                     </CardHeader>
                     <CardContent>
-                      <p className="text-2xl font-semibold text-destructive">{formatCurrency(companyDetail.financialSummary.outstanding)}</p>
+                      <p className={`text-2xl font-semibold ${companyDetail.financialSummary.outstanding > 0 ? "text-destructive" : "text-emerald-600"}`}>{formatCurrency(companyDetail.financialSummary.outstanding)}</p>
                     </CardContent>
                   </Card>
                 </div>
@@ -330,10 +354,12 @@ export default function TransactionsPage() {
               </div>
               <LedgerTable
                 rows={companyLedgerRows}
+                summary={ledgerSummary}
                 loading={ledgerLoading && !!companyLedgerId}
                 emptyMessage="No transactions for this company in the selected range."
                 showGoods
               />
+              {pager}
             </>
           )}
           {!companyLedgerId && (

@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/auth-helpers";
 import { companyUpdateSchema } from "@/lib/validations";
 import { toNum } from "@/lib/utils";
+import { roundMoney } from "@/lib/money";
+import { parseISO, isValid, startOfDay, endOfDay } from "date-fns";
 
 async function getHandler(
   request: NextRequest,
@@ -33,13 +35,28 @@ async function getHandler(
       );
     }
 
+    // Optional date range for the financial summary (the Company Ledger cards): invoices by issue date,
+    // payments by payment date. Without dates the summary covers all time, as before.
+    const { searchParams } = new URL(request.url);
+    const parseDay = (value: string | null, edge: typeof startOfDay) => {
+      if (!value) return undefined;
+      const d = parseISO(value);
+      return isValid(d) ? edge(d) : undefined;
+    };
+    const rangeStart = parseDay(searchParams.get("startDate"), startOfDay);
+    const rangeEnd = parseDay(searchParams.get("endDate"), endOfDay);
+    const inRange = (field: "issueDate" | "paymentDate") =>
+      rangeStart || rangeEnd
+        ? { [field]: { ...(rangeStart && { gte: rangeStart }), ...(rangeEnd && { lte: rangeEnd }) } }
+        : {};
+
     const [invoiceAgg, paymentAgg, recentInvoices, shipmentIds] = await Promise.all([
       prisma.invoice.aggregate({
-        where: { companyId: id, status: { not: "CANCELLED" } },
+        where: { companyId: id, status: { not: "CANCELLED" }, ...inRange("issueDate") },
         _sum: { totalAmount: true, balanceAmount: true, paidAmount: true },
       }),
       prisma.payment.aggregate({
-        where: { companyId: id },
+        where: { companyId: id, ...inRange("paymentDate") },
         _sum: { amount: true },
       }),
       prisma.invoice.findMany({
@@ -57,7 +74,8 @@ async function getHandler(
 
     const totalInvoiced = toNum(invoiceAgg._sum.totalAmount);
     const totalPaid = toNum(paymentAgg._sum.amount);
-    const outstanding = toNum(invoiceAgg._sum.balanceAmount);
+    // Net balance: advances count as money received, so a negative value means the company has credit.
+    const outstanding = roundMoney(totalInvoiced - totalPaid);
 
     const recentShipmentIds = shipmentIds.map((i) => i.shipmentId).filter(Boolean);
     const recentShipments =
