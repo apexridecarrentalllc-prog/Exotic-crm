@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { PageHeader } from "@/components/shared/PageHeader";
@@ -39,6 +39,7 @@ type ApiResponse = {
   page: number;
   limit: number;
   totalPages: number;
+  summary?: { receivable: number; customerCredit: number };
 };
 
 function getTypeLabel(value: string): string {
@@ -70,6 +71,11 @@ export default function CompaniesPage() {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
 
+  // Any filter change must go back to page 1, otherwise a later page can be empty and the pager is hidden.
+  useEffect(() => {
+    setPage(1);
+  }, [search, type, status]);
+
   const isActiveParam =
     status === "all" ? undefined : status === "active";
 
@@ -94,9 +100,8 @@ export default function CompaniesPage() {
 
   const totalCompanies = data?.total ?? 0;
   const activeCount = data?.data ? data.data.filter((c) => c.isActive).length : 0;
-  const totalOutstanding = data?.data
-    ? data.data.reduce((sum, c) => sum + c.outstandingBalance, 0)
-    : 0;
+  const receivable = data?.summary?.receivable ?? 0;
+  const customerCredit = data?.summary?.customerCredit ?? 0;
 
   const columns: DataTableColumn<CompanyRow>[] = [
     {
@@ -144,7 +149,7 @@ export default function CompaniesPage() {
     },
     {
       id: "outstandingBalance",
-      header: "Outstanding Balance",
+      header: "Balance",
       cell: (row) => (
         <span
           className={cn(
@@ -276,9 +281,15 @@ export default function CompaniesPage() {
           <p className="text-xl font-semibold">{activeCount}</p>
         </div>
         <div>
-          <span className="text-sm text-muted-foreground">Total Outstanding</span>
+          <span className="text-sm text-muted-foreground">Total Receivable</span>
           <p className="text-xl font-semibold tabular-nums">
-            {DEFAULT_CURRENCY} {totalOutstanding.toLocaleString()}
+            {DEFAULT_CURRENCY} {receivable.toLocaleString()}
+          </p>
+        </div>
+        <div>
+          <span className="text-sm text-muted-foreground">Customer Credit</span>
+          <p className="text-xl font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+            {DEFAULT_CURRENCY} {customerCredit.toLocaleString()}
           </p>
         </div>
       </div>
@@ -338,7 +349,7 @@ export default function CompaniesPage() {
                   {company.primaryContact?.name ?? "—"} {company.primaryContact?.phone && `· ${company.primaryContact.phone}`}
                 </div>
                 <div className="mt-2 flex justify-between text-sm">
-                  <span>Outstanding</span>
+                  <span>Balance</span>
                   <span
                     className={cn(
                       company.outstandingBalance > 0 ? "text-destructive" : "text-emerald-600"

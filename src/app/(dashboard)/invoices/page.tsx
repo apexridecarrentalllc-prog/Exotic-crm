@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import Link from "next/link";
@@ -105,6 +105,11 @@ export default function InvoicesPage() {
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
+
+  // Any filter change must go back to page 1, otherwise a later page can be empty and the pager is hidden.
+  useEffect(() => {
+    setPage(1);
+  }, [search, status, companyId, startDate, endDate, overdueOnly]);
 
   const { data, isLoading } = useQuery({
     queryKey: ["invoices", search, status, companyId, startDate, endDate, overdueOnly, page, limit],

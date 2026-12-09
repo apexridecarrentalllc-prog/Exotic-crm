@@ -72,6 +72,11 @@ export default function AuditLogPage() {
   const [startDate, setStartDate] = React.useState("");
   const [endDate, setEndDate] = React.useState("");
   const [page, setPage] = React.useState(1);
+
+  // Any filter change must go back to page 1, otherwise a later page can be empty and the pager is hidden.
+  React.useEffect(() => {
+    setPage(1);
+  }, [userId, entityType, startDate, endDate]);
   const [selected, setSelected] = React.useState<AuditEntry | null>(null);
   const limit = 20;
 

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { startOfMonth, endOfMonth, subMonths } from "date-fns";
+import { getBalanceSummary } from "@/lib/company-balance";
 
 function toNum(d: unknown): number {
   if (d == null) return 0;
@@ -30,7 +31,7 @@ export async function GET() {
       activeShipmentsCount,
       totalInvoicedThisMonthAgg,
       totalCollectedThisMonthAgg,
-      outstandingAgg,
+      balanceSummary,
       overdueInvoicesCount,
       shipmentsThisMonthCount,
       lastMonthInvoicedAgg,
@@ -55,12 +56,7 @@ export async function GET() {
         where: { paymentDate: { gte: thisMonthStart, lte: thisMonthEnd } },
         _sum: { amount: true },
       }),
-      prisma.invoice.aggregate({
-        where: {
-          status: { in: ["SENT", "PARTIALLY_PAID", "OVERDUE"] },
-        },
-        _sum: { balanceAmount: true },
-      }),
+      getBalanceSummary(),
       prisma.invoice.count({ where: { status: "OVERDUE" } }),
       prisma.shipment.count({
         where: {
@@ -106,7 +102,8 @@ export async function GET() {
 
     const totalInvoicedThisMonth = toNum(totalInvoicedThisMonthAgg._sum.totalAmount);
     const totalCollectedThisMonth = toNum(totalCollectedThisMonthAgg._sum.amount);
-    const totalOutstanding = toNum(outstandingAgg._sum.balanceAmount);
+    const totalOutstanding = balanceSummary.receivable;
+    const totalCustomerCredit = balanceSummary.customerCredit;
     const lastMonthInvoiced = toNum(lastMonthInvoicedAgg._sum.totalAmount);
     const revenueGrowth =
       lastMonthInvoiced > 0
@@ -192,6 +189,7 @@ export async function GET() {
         totalInvoicedThisMonth,
         totalCollectedThisMonth,
         totalOutstanding,
+        totalCustomerCredit,
         overdueInvoices: overdueInvoicesCount,
         pendingDocuments,
         shipmentsThisMonth: shipmentsThisMonthCount,

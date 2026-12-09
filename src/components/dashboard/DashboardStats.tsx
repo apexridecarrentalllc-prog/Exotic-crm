@@ -1,6 +1,6 @@
 "use client";
 
-import { Package, FileText, CheckCircle, Clock, AlertTriangle, TrendingUp } from "lucide-react";
+import { Package, FileText, CheckCircle, Clock, AlertTriangle, TrendingUp, Wallet } from "lucide-react";
 import { StatCard } from "@/components/shared/StatCard";
 import { cn } from "@/lib/utils";
 
@@ -9,6 +9,7 @@ export interface DashboardStatsData {
   totalInvoicedThisMonth: number;
   totalCollectedThisMonth: number;
   totalOutstanding: number;
+  totalCustomerCredit?: number;
   overdueInvoices: number;
   shipmentsThisMonth: number;
 }
@@ -27,8 +28,8 @@ export function DashboardStats({
 }) {
   if (loading) {
     return (
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        {Array.from({ length: 6 }).map((_, i) => (
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        {Array.from({ length: 7 }).map((_, i) => (
           <div
             key={i}
             className={cn(
@@ -47,7 +48,7 @@ export function DashboardStats({
   if (!stats) return null;
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       <StatCard
         title="Active Shipments"
         value={formatter.format(stats.activeShipments)}
@@ -67,10 +68,16 @@ export function DashboardStats({
         color="green"
       />
       <StatCard
-        title="Outstanding"
+        title="Receivable"
         value={`AED ${formatter.format(stats.totalOutstanding)}`}
         icon={Clock}
         color="yellow"
+      />
+      <StatCard
+        title="Customer Credit"
+        value={`AED ${formatter.format(stats.totalCustomerCredit ?? 0)}`}
+        icon={Wallet}
+        color="green"
       />
       <StatCard
         title="Overdue Invoices"

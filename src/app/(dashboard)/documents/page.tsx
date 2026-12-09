@@ -67,6 +67,11 @@ export default function DocumentsPage() {
   const [checklistMissingOnly, setChecklistMissingOnly] = React.useState(false);
   const [uploadInitialType, setUploadInitialType] = React.useState<string | undefined>(undefined);
   const [page, setPage] = React.useState(1);
+
+  // Any filter change must go back to page 1, otherwise a later page can be empty and the pager is hidden.
+  React.useEffect(() => {
+    setPage(1);
+  }, [search, shipmentFilter, typeFilter, uploadedByFilter, startDate, endDate]);
   const limit = 20;
 
   const { data: docsData, isLoading: docsLoading } = useQuery({
