@@ -1,7 +1,8 @@
 /**
  * Limits repeated wrong passwords. After 5 failed sign-ins for the same email address, or 20 from the
- * same IP address (100 in total when no address can be trusted), within WINDOW_MS, further attempts
- * are refused until the lock ends.
+ * same IP address, within WINDOW_MS, further attempts are refused until the lock ends. When no
+ * address can be trusted (see clientIp) only the email limit applies: one counter shared by every
+ * caller would let anyone lock all users out.
  *
  * The counters live in this server's memory. That is enough for a single instance (such as one Render
  * web service); with several instances each one counts separately, and a restart clears the counters.
@@ -9,18 +10,22 @@
 const MAX_FAILURES_PER_EMAIL = 5;
 // Higher for an IP address, because several people can share one (an office behind one router).
 const MAX_FAILURES_PER_IP = 20;
-// When the address cannot be trusted, all callers share one counter, so it is higher.
-const MAX_FAILURES_UNKNOWN_IP = 100;
 const UNKNOWN_IP = "unknown";
 const WINDOW_MS = 15 * 60 * 1000;
 const LOCK_MS = 15 * 60 * 1000;
 const MAX_TRACKED_KEYS = 10_000;
+// Longest valid email address; keeps made-up, oversized ones from filling memory.
+const MAX_EMAIL_LENGTH = 254;
 
 type Entry = { failures: number; firstFailureAt: number; lockedUntil: number };
 const entries = new Map<string, Entry>();
 
+function emailKey(email: string): string {
+  return `email:${email.trim().toLowerCase().slice(0, MAX_EMAIL_LENGTH)}`;
+}
+
 function keysFor(email: string, ip: string): string[] {
-  return [`email:${email.trim().toLowerCase()}`, `ip:${ip}`];
+  return ip === UNKNOWN_IP ? [emailKey(email)] : [emailKey(email), `ip:${ip}`];
 }
 
 function prune(now: number) {
@@ -35,7 +40,6 @@ const inFlight = new Map<string, number>();
 let waiting: (() => void)[] = [];
 
 function limitFor(key: string): number {
-  if (key === `ip:${UNKNOWN_IP}`) return MAX_FAILURES_UNKNOWN_IP;
   return key.startsWith("ip:") ? MAX_FAILURES_PER_IP : MAX_FAILURES_PER_EMAIL;
 }
 
@@ -85,7 +89,7 @@ export async function beginLoginAttempt(email: string, ip: string): Promise<Logi
         prune(now);
         keys.forEach((k) => addFailure(k, now));
       }
-      if (success === true) entries.delete(`email:${email.trim().toLowerCase()}`);
+      if (success === true) entries.delete(emailKey(email));
       const woken = waiting;
       waiting = [];
       woken.forEach((resolve) => resolve());
@@ -96,8 +100,8 @@ export async function beginLoginAttempt(email: string, ip: string): Promise<Logi
 /**
  * The caller's IP address, only from a header that the caller cannot choose.
  * Render sits behind Cloudflare, which overwrites cf-connecting-ip. On other hosts set
- * CLIENT_IP_HEADER to the header your proxy overwrites. Without either, every caller is counted
- * together: x-forwarded-for can then be typed by anyone, so it is not believed.
+ * CLIENT_IP_HEADER to the header your proxy overwrites. Without either, no address is used (there is
+ * then no per-address limit): x-forwarded-for can be typed by anyone, so it is not believed.
  */
 export function clientIp(headers: Headers | undefined | null): string {
   const trusted = process.env.CLIENT_IP_HEADER || (process.env.RENDER ? "cf-connecting-ip" : "");

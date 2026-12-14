@@ -4,6 +4,7 @@ import { withAuth } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
 import { parseISO, isValid, endOfDay } from "date-fns";
 import { validateQuery } from "@/lib/query-params";
+import { AUDIT_ENTITY_TYPES } from "@/lib/audit-entity-types";
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
@@ -30,11 +31,10 @@ async function getHandler(request: NextRequest) {
   if (userId) where.userId = userId;
   if (entityType) {
     // The filter ignores letter case and surrounding spaces: "invoice" finds "Invoice".
-    const wanted = entityType.trim().toLowerCase();
-    const known = await prisma.auditLog.findMany({ distinct: ["entityType"], select: { entityType: true } });
-    const match = known.find((k) => k.entityType.toLowerCase() === wanted);
-    // No such type: use a value that cannot exist so the list is empty rather than unfiltered.
-    where.entityType = match?.entityType ?? `__no_such_type__${wanted}`;
+    const wanted = entityType.trim();
+    const match = AUDIT_ENTITY_TYPES.find((t) => t.toLowerCase() === wanted.toLowerCase());
+    // An unlisted type is matched exactly as typed, so the list is never left unfiltered.
+    where.entityType = match ?? wanted;
   }
   if (startDateParam || endDateParam) {
     where.createdAt = {};

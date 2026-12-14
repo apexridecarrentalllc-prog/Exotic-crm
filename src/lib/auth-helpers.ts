@@ -4,6 +4,7 @@ import { auth } from "./auth";
 import { prisma } from "./prisma";
 import type { UserRole } from "@/types";
 import { hasPermission } from "@/lib/role-permissions";
+import type { AuditEntityType } from "@/lib/audit-entity-types";
 
 export type ApiHandler = (
   request: NextRequest,
@@ -32,7 +33,7 @@ export async function getCurrentUserId(): Promise<string | null> {
 export async function createAuditLog(
   userId: string,
   action: string,
-  entityType: string,
+  entityType: AuditEntityType,
   entityId: string,
   oldValues?: Record<string, unknown>,
   newValues?: Record<string, unknown>,
