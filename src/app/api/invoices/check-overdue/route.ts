@@ -25,7 +25,7 @@ async function postHandler(_request: NextRequest) {
     }
 
     await prisma.invoice.updateMany({
-      where: { id: { in: toUpdate.map((i) => i.id) } },
+      where: { id: { in: toUpdate.map((i) => i.id) }, status: { in: ["SENT", "PARTIALLY_PAID"] } },
       data: { status: "OVERDUE" },
     });
 

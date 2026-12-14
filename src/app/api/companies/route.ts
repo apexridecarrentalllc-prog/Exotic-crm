@@ -3,9 +3,14 @@ import { withAuth } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/auth-helpers";
 import { companySchema } from "@/lib/validations";
-import { toNum } from "@/lib/utils";
+import { toNum, safeInt } from "@/lib/utils";
+import { findCompanyWithSameName, lockCompanyNames } from "@/lib/company-name";
+import { serializedTransaction } from "@/lib/serialized-transaction";
+import { canViewFinancials } from "@/lib/auth-helpers";
 import { escapeRegex } from "@/lib/search";
 import { companyBalance, getBalanceSummary } from "@/lib/company-balance";
+import { validateQuery } from "@/lib/query-params";
+import { CompanyType } from "@prisma/client";
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 10;
@@ -15,6 +20,8 @@ const SORT_ORDERS = ["asc", "desc"] as const;
 async function getHandler(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
+    const badQuery = validateQuery(searchParams, { type: { oneOf: Object.values(CompanyType) } });
+    if (badQuery) return badQuery;
     const search = searchParams.get("search")?.trim() || undefined;
     const type = searchParams.get("type") || undefined;
     const isActiveParam = searchParams.get("isActive");
@@ -22,8 +29,8 @@ async function getHandler(request: NextRequest) {
       isActiveParam === null || isActiveParam === ""
         ? undefined
         : isActiveParam === "true";
-    const page = Math.max(1, parseInt(searchParams.get("page") ?? String(DEFAULT_PAGE), 10));
-    const limit = Math.min(200, Math.max(1, parseInt(searchParams.get("limit") ?? String(DEFAULT_LIMIT), 10)));
+    const page = Math.max(1, safeInt(searchParams.get("page"), DEFAULT_PAGE));
+    const limit = Math.min(200, Math.max(1, safeInt(searchParams.get("limit"), DEFAULT_LIMIT)));
     const sortBy = SORT_FIELDS.includes(searchParams.get("sortBy") as (typeof SORT_FIELDS)[number])
       ? (searchParams.get("sortBy") as (typeof SORT_FIELDS)[number])
       : "createdAt";
@@ -56,7 +63,12 @@ async function getHandler(request: NextRequest) {
       prisma.company.count({ where }),
       prisma.company.findMany({ where, select: { id: true } }),
     ]);
-    const summary = await getBalanceSummary(matching.map((c) => c.id));
+    // Balances are financial data: roles without that permission get zeros and a flag, never the real figures.
+    const session = await (await import("@/lib/auth")).auth();
+    const showMoney = canViewFinancials(session?.user?.role);
+    const summary = showMoney
+      ? await getBalanceSummary(matching.map((c) => c.id))
+      : { receivable: 0, customerCredit: 0 };
 
     const companyIds = companies.map((c) => c.id);
     const [invoiceSums, paymentSums] = await Promise.all([
@@ -89,8 +101,8 @@ async function getHandler(request: NextRequest) {
 
     const data = companies.map((c) => {
       const inv = invoiceMap.get(c.id);
-      const totalInvoiced = inv?.totalInvoiced ?? 0;
-      const totalPaid = paymentMap.get(c.id) ?? 0;
+      const totalInvoiced = showMoney ? inv?.totalInvoiced ?? 0 : 0;
+      const totalPaid = showMoney ? paymentMap.get(c.id) ?? 0 : 0;
       // Net balance (advances count as received); negative = company has credit.
       const outstandingBalance = companyBalance(totalInvoiced, totalPaid);
       return {
@@ -124,6 +136,7 @@ async function getHandler(request: NextRequest) {
       limit,
       totalPages: Math.ceil(total / limit),
       summary,
+      financialVisible: showMoney,
     });
   } catch (error) {
     console.error("GET /api/companies:", error);
@@ -152,47 +165,62 @@ async function postHandler(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const company = await prisma.company.create({
-      data: {
-        name: companyData.name,
-        type: companyData.type,
-        address: companyData.address ?? undefined,
-        city: companyData.city ?? undefined,
-        country: companyData.country ?? undefined,
-        notes: companyData.notes ?? undefined,
-        paymentTerms: companyData.paymentTerms ?? undefined,
-        currency: companyData.currency ?? "AED",
-        taxNumber: companyData.taxNumber ?? undefined,
-        contacts:
-          contacts && contacts.length > 0
-            ? {
-                create: contacts.map((c) => ({
-                  name: c.name,
-                  designation: c.designation ?? undefined,
-                  phone: c.phone ?? undefined,
-                  email: c.email && c.email !== "" ? c.email : undefined,
-                  isPrimary: c.isPrimary ?? false,
-                })),
-              }
-            : undefined,
-        bankAccounts:
-          bankAccounts && bankAccounts.length > 0
-            ? {
-                create: bankAccounts.map((b) => ({
-                  bankName: b.bankName,
-                  accountNumber: b.accountNumber,
-                  iban: b.iban ?? undefined,
-                  branchName: b.branchName ?? undefined,
-                  isDefault: b.isDefault ?? false,
-                })),
-              }
-            : undefined,
-      },
-      include: {
-        contacts: true,
-        bankAccounts: true,
-      },
+    const result = await serializedTransaction(async (tx) => {
+      await lockCompanyNames(tx);
+      const duplicate = await findCompanyWithSameName(companyData.name, undefined, tx);
+      if (duplicate) return { duplicate, company: null };
+
+      const created = await tx.company.create({
+        data: {
+          name: companyData.name,
+          type: companyData.type,
+          address: companyData.address ?? undefined,
+          city: companyData.city ?? undefined,
+          country: companyData.country ?? undefined,
+          notes: companyData.notes ?? undefined,
+          paymentTerms: companyData.paymentTerms ?? undefined,
+          currency: companyData.currency ?? "AED",
+          taxNumber: companyData.taxNumber ?? undefined,
+          contacts:
+            contacts && contacts.length > 0
+              ? {
+                  create: contacts.map((c) => ({
+                    name: c.name,
+                    designation: c.designation ?? undefined,
+                    phone: c.phone ?? undefined,
+                    email: c.email && c.email !== "" ? c.email : undefined,
+                    isPrimary: c.isPrimary ?? false,
+                  })),
+                }
+              : undefined,
+          bankAccounts:
+            bankAccounts && bankAccounts.length > 0
+              ? {
+                  create: bankAccounts.map((b) => ({
+                    bankName: b.bankName,
+                    accountNumber: b.accountNumber,
+                    iban: b.iban ?? undefined,
+                    branchName: b.branchName ?? undefined,
+                    isDefault: b.isDefault ?? false,
+                  })),
+                }
+              : undefined,
+        },
+        include: {
+          contacts: true,
+          bankAccounts: true,
+        },
+      });
+
+      return { duplicate: null, company: created };
     });
+    if (!result.company) {
+      return NextResponse.json(
+        { error: "Conflict", message: `A company named "${result.duplicate?.name}" already exists.` },
+        { status: 409 }
+      );
+    }
+    const company = result.company;
 
     await createAuditLog(
       userId,

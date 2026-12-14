@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
+import { safeInt } from "@/lib/utils";
 import type { Prisma } from "@prisma/client";
 import { withAuth } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
 import { parseISO, isValid, startOfDay, endOfDay } from "date-fns";
 import { escapeRegex } from "@/lib/search";
+import { validateQuery } from "@/lib/query-params";
+import { DocumentType } from "@prisma/client";
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
@@ -12,14 +15,16 @@ const MAX_LIMIT = 100;
 async function getHandler(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
+    const badQuery = validateQuery(searchParams, { type: { oneOf: Object.values(DocumentType) }, shipmentId: { id: true }, uploadedById: { id: true } });
+    if (badQuery) return badQuery;
     const search = searchParams.get("search")?.trim() || undefined;
     const shipmentId = searchParams.get("shipmentId") || undefined;
     const type = searchParams.get("type") || undefined;
     const uploadedById = searchParams.get("uploadedById") || undefined;
     const startDateParam = searchParams.get("startDate");
     const endDateParam = searchParams.get("endDate");
-    const page = Math.max(1, parseInt(searchParams.get("page") ?? String(DEFAULT_PAGE), 10));
-    const limit = Math.min(MAX_LIMIT, Math.max(1, parseInt(searchParams.get("limit") ?? String(DEFAULT_LIMIT), 10)));
+    const page = Math.max(1, safeInt(searchParams.get("page"), DEFAULT_PAGE));
+    const limit = Math.min(MAX_LIMIT, Math.max(1, safeInt(searchParams.get("limit"), DEFAULT_LIMIT)));
 
     let startDate: Date | undefined;
     let endDate: Date | undefined;

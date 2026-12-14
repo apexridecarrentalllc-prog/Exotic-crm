@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { safeInt } from "@/lib/utils";
 import { hash } from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { withAuth } from "@/lib/auth-helpers";
@@ -13,10 +14,10 @@ const MAX_PAGE_SIZE = 100;
 async function getHandler(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const page = Math.max(1, parseInt(searchParams.get("page") ?? "1", 10));
+    const page = Math.max(1, safeInt(searchParams.get("page"), 1));
     const pageSize = Math.min(
       MAX_PAGE_SIZE,
-      Math.max(1, parseInt(searchParams.get("pageSize") ?? String(DEFAULT_PAGE_SIZE), 10))
+      Math.max(1, safeInt(searchParams.get("pageSize"), DEFAULT_PAGE_SIZE))
     );
     const skip = (page - 1) * pageSize;
 

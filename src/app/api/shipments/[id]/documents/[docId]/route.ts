@@ -4,6 +4,7 @@ import { createReadStream, existsSync } from "fs";
 import path from "path";
 import { withAuth } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
+import { deleteDocumentFile } from "@/lib/upload";
 import { createAuditLog } from "@/lib/auth-helpers";
 
 async function getHandler(
@@ -160,7 +161,29 @@ async function deleteHandler(
       );
     }
 
-    await prisma.document.delete({ where: { id: docId } });
+    // Versions of one document type form a chain (each points to the version before it). The database
+    // refuses to delete a version that a newer one still points to, so first reconnect the chain, then
+    // delete. If the current (newest) version is deleted, the one before it becomes the current version.
+    await prisma.$transaction(async (tx) => {
+      await tx.document.updateMany({
+        where: { previousVersionId: docId },
+        data: { previousVersionId: doc.previousVersionId },
+      });
+      await tx.document.delete({ where: { id: docId } });
+      if (doc.isLatest && doc.previousVersionId) {
+        await tx.document.updateMany({
+          where: { id: doc.previousVersionId },
+          data: { isLatest: true },
+        });
+      }
+    });
+    // Remove the stored file too, so deleted documents do not stay on disk. A file problem must not
+    // undo the delete, so it is only logged.
+    try {
+      await deleteDocumentFile(doc.filePath);
+    } catch (fileError) {
+      console.error("Could not remove file for deleted document", docId, fileError);
+    }
     await createAuditLog(userId, "DOCUMENT_DELETE", "Document", docId, { fileName: doc.fileName }, undefined);
 
     return NextResponse.json({ id: docId, deleted: true });

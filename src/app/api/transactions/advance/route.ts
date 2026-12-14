@@ -47,7 +47,7 @@ async function postHandler(request: NextRequest) {
     const parsed = recordAdvancePaymentSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: "Bad Request", message: "Validation failed", details: parsed.error.flatten() },
+        { error: "Bad Request", message: parsed.error.issues[0]?.message ?? "Validation failed", details: parsed.error.flatten() },
         { status: 400 }
       );
     }

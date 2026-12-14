@@ -43,4 +43,4 @@ async function getHandler(
   }
 }
 
-export const GET = withAuth(getHandler);
+export const GET = withAuth(getHandler, { roles: ["SUPER_ADMIN", "ADMIN", "ACCOUNTS_MANAGER"] });

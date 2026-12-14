@@ -5,6 +5,7 @@ import { toNum } from "@/lib/utils";
 import { buildProfitLoss, isGroupBy, validateRange } from "@/lib/reports/profit-loss";
 import { parseDayStart, parseDayEnd } from "@/lib/expense-utils";
 import { parseISO, isValid, startOfMonth, endOfMonth, startOfYear, endOfYear, differenceInDays } from "date-fns";
+import { validateQuery } from "@/lib/query-params";
 
 const REPORT_TYPES = [
   "monthly_revenue",
@@ -47,6 +48,8 @@ function parseDateRange(startParam: string | null, endParam: string | null, year
 async function getHandler(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
+    const badQuery = validateQuery(searchParams, { companyId: { id: true } });
+    if (badQuery) return badQuery;
     const reportType = searchParams.get("reportType") as (typeof REPORT_TYPES)[number] | null;
     const startDateParam = searchParams.get("startDate");
     const endDateParam = searchParams.get("endDate");

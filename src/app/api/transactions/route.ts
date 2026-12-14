@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { withAuth } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
-import { toNum } from "@/lib/utils";
+import { toNum, safeInt } from "@/lib/utils";
 import { parseISO, isValid, startOfDay, endOfDay } from "date-fns";
+import { validateQuery } from "@/lib/query-params";
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 50;
@@ -30,6 +31,8 @@ export interface TransactionRow {
 async function getHandler(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
+    const badQuery = validateQuery(searchParams, { companyId: { id: true }, shipmentId: { id: true } });
+    if (badQuery) return badQuery;
     const companyId = searchParams.get("companyId") || undefined;
     const shipmentId = searchParams.get("shipmentId") || undefined;
     const typeParam = searchParams.get("type") as TransactionType | undefined;
@@ -37,8 +40,8 @@ async function getHandler(request: NextRequest) {
     const filterType = typeParam === "ADVANCE" ? "PAYMENT" : typeParam;
     const startDateParam = searchParams.get("startDate");
     const endDateParam = searchParams.get("endDate");
-    const page = Math.max(1, parseInt(searchParams.get("page") ?? String(DEFAULT_PAGE), 10));
-    const limit = Math.min(MAX_LIMIT, Math.max(1, parseInt(searchParams.get("limit") ?? String(DEFAULT_LIMIT), 10)));
+    const page = Math.max(1, safeInt(searchParams.get("page"), DEFAULT_PAGE));
+    const limit = Math.min(MAX_LIMIT, Math.max(1, safeInt(searchParams.get("limit"), DEFAULT_LIMIT)));
 
     let startDate: Date | undefined;
     let endDate: Date | undefined;

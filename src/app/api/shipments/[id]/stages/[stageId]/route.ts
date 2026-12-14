@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
+import { allCompaniesExist } from "@/lib/company-exists";
 import { createNotificationForRole } from "@/lib/notifications";
 import { updateShipmentStageSchema } from "@/lib/validations";
 
@@ -35,6 +36,10 @@ async function patchHandler(
         { error: "Not Found", message: "Stage not found" },
         { status: 404 }
       );
+    }
+
+    if (parsed.data.companyId !== undefined && !(await allCompaniesExist([parsed.data.companyId]))) {
+      return NextResponse.json({ error: "Not Found", message: "Company not found" }, { status: 404 });
     }
 
     const data: Record<string, unknown> = {};

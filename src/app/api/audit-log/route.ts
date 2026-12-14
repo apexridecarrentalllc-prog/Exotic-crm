@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { safeInt } from "@/lib/utils";
 import { withAuth } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
 import { parseISO, isValid, endOfDay } from "date-fns";
+import { validateQuery } from "@/lib/query-params";
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
@@ -15,16 +17,25 @@ async function getHandler(request: NextRequest) {
   }
 
   const { searchParams } = new URL(request.url);
+  const badQuery = validateQuery(searchParams, { userId: { id: true } });
+  if (badQuery) return badQuery;
   const userId = searchParams.get("userId") || undefined;
   const entityType = searchParams.get("entityType") || undefined;
   const startDateParam = searchParams.get("startDate") || undefined;
   const endDateParam = searchParams.get("endDate") || undefined;
-  const page = Math.max(1, parseInt(searchParams.get("page") ?? String(DEFAULT_PAGE), 10));
-  const limit = Math.min(MAX_LIMIT, Math.max(1, parseInt(searchParams.get("limit") ?? String(DEFAULT_LIMIT), 10)));
+  const page = Math.max(1, safeInt(searchParams.get("page"), DEFAULT_PAGE));
+  const limit = Math.min(MAX_LIMIT, Math.max(1, safeInt(searchParams.get("limit"), DEFAULT_LIMIT)));
 
   const where: { userId?: string; entityType?: string; createdAt?: { gte?: Date; lte?: Date } } = {};
   if (userId) where.userId = userId;
-  if (entityType) where.entityType = entityType;
+  if (entityType) {
+    // The filter ignores letter case and surrounding spaces: "invoice" finds "Invoice".
+    const wanted = entityType.trim().toLowerCase();
+    const known = await prisma.auditLog.findMany({ distinct: ["entityType"], select: { entityType: true } });
+    const match = known.find((k) => k.entityType.toLowerCase() === wanted);
+    // No such type: use a value that cannot exist so the list is empty rather than unfiltered.
+    where.entityType = match?.entityType ?? `__no_such_type__${wanted}`;
+  }
   if (startDateParam || endDateParam) {
     where.createdAt = {};
     if (startDateParam) {

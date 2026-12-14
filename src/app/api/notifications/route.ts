@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { safeInt } from "@/lib/utils";
 import type { NotificationType } from "@prisma/client";
 import { withAuth } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
+import { validateQuery } from "@/lib/query-params";
+import { NotificationType as NotificationTypeEnum } from "@prisma/client";
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
@@ -16,10 +19,12 @@ async function getHandler(request: NextRequest) {
 
   try {
     const { searchParams } = new URL(request.url);
+    const badQuery = validateQuery(searchParams, { type: { oneOf: Object.values(NotificationTypeEnum) } });
+    if (badQuery) return badQuery;
     const isReadParam = searchParams.get("isRead");
     const type = searchParams.get("type") || undefined;
-    const page = Math.max(1, parseInt(searchParams.get("page") ?? String(DEFAULT_PAGE), 10));
-    const limit = Math.min(MAX_LIMIT, Math.max(1, parseInt(searchParams.get("limit") ?? String(DEFAULT_LIMIT), 10)));
+    const page = Math.max(1, safeInt(searchParams.get("page"), DEFAULT_PAGE));
+    const limit = Math.min(MAX_LIMIT, Math.max(1, safeInt(searchParams.get("limit"), DEFAULT_LIMIT)));
 
     const where: { userId: string; isRead?: boolean; type?: NotificationType } = { userId };
     if (isReadParam === "true") where.isRead = true;

@@ -103,7 +103,11 @@ export default function InvoiceDetailPage() {
       queryClient.invalidateQueries({ queryKey: ["invoice", id] });
       toast.success("Payment recorded");
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => {
+      toast.error(e.message);
+      // It may have been refused because the balance changed meanwhile: show the current one.
+      queryClient.invalidateQueries({ queryKey: ["invoice", id] });
+    },
   });
 
   const creditNoteMutation = useMutation({
@@ -170,6 +174,9 @@ export default function InvoiceDetailPage() {
     );
   }
 
+  // Money can only be taken on an approved invoice that still has a balance.
+  const canRecordPayment =
+    ["SENT", "PARTIALLY_PAID", "OVERDUE"].includes(invoice.status) && invoice.balanceAmount > 0;
   const lineItemsForPreview = invoice.lineItems.map((li) => ({
     description: li.description,
     quantity: li.quantity,
@@ -205,7 +212,7 @@ export default function InvoiceDetailPage() {
                 <Send className="h-4 w-4 mr-1" /> Send Invoice
               </Button>
             )}
-            {invoice.status !== "PAID" && invoice.status !== "CANCELLED" && invoice.balanceAmount > 0 && (
+            {canRecordPayment && (
               <Button size="sm" onClick={() => setPaymentDialogOpen(true)}>
                 <CreditCard className="h-4 w-4 mr-1" /> Record Payment
               </Button>
@@ -246,6 +253,9 @@ export default function InvoiceDetailPage() {
             shipmentReference={invoice.shipment.referenceNumber}
             lineItems={lineItemsForPreview}
             subtotal={invoice.subtotal}
+            taxRate={invoice.taxRate}
+            taxAmount={invoice.taxAmount}
+            notes={invoice.notes}
             totalAmount={invoice.totalAmount}
             isPreview
           />
@@ -269,7 +279,7 @@ export default function InvoiceDetailPage() {
               <p className={invoice.balanceAmount > 0 ? "text-lg font-semibold text-destructive" : "text-lg font-semibold text-emerald-600"}>
                 Balance: AED {formatAmount(invoice.balanceAmount)}
               </p>
-              {invoice.balanceAmount > 0 && (
+              {canRecordPayment && (
                 <Button className="w-full" size="sm" onClick={() => setPaymentDialogOpen(true)}>
                   <CreditCard className="h-4 w-4 mr-1" /> Record Payment
                 </Button>
@@ -317,7 +327,9 @@ export default function InvoiceDetailPage() {
         onOpenChange={setPaymentDialogOpen}
         remainingBalance={invoice.balanceAmount}
         currency={DEFAULT_CURRENCY}
-        onSubmit={(data) => paymentMutation.mutate(data)}
+        onSubmit={async (data) => {
+          await paymentMutation.mutateAsync(data);
+        }}
         isLoading={paymentMutation.isPending}
       />
       <CreditNoteDialog

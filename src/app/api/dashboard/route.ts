@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { startOfMonth, endOfMonth, subMonths } from "date-fns";
 import { getBalanceSummary } from "@/lib/company-balance";
+import { canViewFinancials } from "@/lib/auth-helpers";
 
 function toNum(d: unknown): number {
   if (d == null) return 0;
@@ -183,23 +184,28 @@ export async function GET() {
       totalInvoiced: toNum(c._sum.totalAmount),
     }));
 
+    // Roles without access to financial data get the operational figures only: money amounts are
+    // zeroed and the money lists are empty, so nothing financial leaves the server.
+    const showMoney = canViewFinancials(session.user.role);
+
     return NextResponse.json({
       stats: {
         activeShipments: activeShipmentsCount,
-        totalInvoicedThisMonth,
-        totalCollectedThisMonth,
-        totalOutstanding,
-        totalCustomerCredit,
-        overdueInvoices: overdueInvoicesCount,
+        totalInvoicedThisMonth: showMoney ? totalInvoicedThisMonth : 0,
+        totalCollectedThisMonth: showMoney ? totalCollectedThisMonth : 0,
+        totalOutstanding: showMoney ? totalOutstanding : 0,
+        totalCustomerCredit: showMoney ? totalCustomerCredit : 0,
+        overdueInvoices: showMoney ? overdueInvoicesCount : 0,
         pendingDocuments,
         shipmentsThisMonth: shipmentsThisMonthCount,
-        revenueGrowth,
+        revenueGrowth: showMoney ? revenueGrowth : 0,
+        financialVisible: showMoney,
       },
       recentShipments,
-      overdueInvoicesList,
-      monthlyRevenue,
+      overdueInvoicesList: showMoney ? overdueInvoicesList : [],
+      monthlyRevenue: showMoney ? monthlyRevenue : [],
       shipmentsByStatus,
-      topCompaniesByRevenue,
+      topCompaniesByRevenue: showMoney ? topCompaniesByRevenue : [],
     });
   } catch (error) {
     console.error("Dashboard API error:", error);

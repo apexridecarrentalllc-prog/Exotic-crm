@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { withAuth } from "@/lib/auth-helpers";
+import { withAuth, canViewFinancials } from "@/lib/auth-helpers";
+import { safeInt } from "@/lib/utils";
 import { prisma } from "@/lib/prisma";
 import { escapeRegex } from "@/lib/search";
 
@@ -13,8 +14,11 @@ async function getHandler(request: NextRequest) {
     const limitParam = searchParams.get("limit");
     const limit = Math.min(
       MAX_LIMIT,
-      Math.max(1, parseInt(limitParam ?? String(DEFAULT_LIMIT), 10) || DEFAULT_LIMIT)
+      Math.max(1, safeInt(limitParam, DEFAULT_LIMIT) || DEFAULT_LIMIT)
     );
+    // Invoices carry money figures, so only roles that may see financial data get invoice results.
+    const session = await (await import("@/lib/auth")).auth();
+    const includeInvoices = canViewFinancials(session?.user?.role);
 
     if (!q || q.length < 2) {
       return NextResponse.json({
@@ -57,8 +61,14 @@ async function getHandler(request: NextRequest) {
           isActive: true,
         },
       }),
-      prisma.invoice.findMany({
-        where: { invoiceNumber: { contains: escapeRegex(q), mode } },
+      !includeInvoices ? Promise.resolve([]) : prisma.invoice.findMany({
+        where: {
+          OR: [
+            { invoiceNumber: { contains: escapeRegex(q), mode } },
+            { company: { name: { contains: escapeRegex(q), mode } } },
+            { shipment: { referenceNumber: { contains: escapeRegex(q), mode } } },
+          ],
+        },
         take: limit,
         select: {
           id: true,

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { safeInt } from "@/lib/utils";
 import { withAuth } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
 
@@ -38,8 +39,13 @@ async function getHandler(
   const action = searchParams.get("action") || undefined;
   const startDate = searchParams.get("startDate") || undefined;
   const endDate = searchParams.get("endDate") || undefined;
-  const page = Math.max(1, parseInt(searchParams.get("page") ?? String(DEFAULT_PAGE), 10));
-  const limit = Math.min(MAX_LIMIT, Math.max(1, parseInt(searchParams.get("limit") ?? String(DEFAULT_LIMIT), 10)));
+  for (const [name, value] of Object.entries({ startDate, endDate })) {
+    if (value && Number.isNaN(new Date(value).getTime())) {
+      return NextResponse.json({ error: "Bad Request", message: `Invalid ${name}` }, { status: 400 });
+    }
+  }
+  const page = Math.max(1, safeInt(searchParams.get("page"), DEFAULT_PAGE));
+  const limit = Math.min(MAX_LIMIT, Math.max(1, safeInt(searchParams.get("limit"), DEFAULT_LIMIT)));
 
   const where: { userId: string; action?: string; createdAt?: { gte?: Date; lte?: Date } } = {
     userId: id,

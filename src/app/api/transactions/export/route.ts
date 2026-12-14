@@ -6,10 +6,13 @@ import { toNum } from "@/lib/utils";
 import { exportTransactionsToExcel } from "@/lib/excel";
 import { parseISO, isValid, startOfDay, endOfDay } from "date-fns";
 import { differenceInDays } from "date-fns";
+import { validateQuery } from "@/lib/query-params";
 
 async function getHandler(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
+    const badQuery = validateQuery(searchParams, { companyId: { id: true } });
+    if (badQuery) return badQuery;
     const companyId = searchParams.get("companyId") || undefined;
     const startDateParam = searchParams.get("startDate");
     const endDateParam = searchParams.get("endDate");

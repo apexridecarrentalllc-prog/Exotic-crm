@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { withAuth, createAuditLog } from "@/lib/auth-helpers";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { bankAccountSchema } from "@/lib/validations";
+import { bankAccountUpdateSchema } from "@/lib/validations";
 
 async function patchHandler(
   request: NextRequest,
@@ -19,7 +19,7 @@ async function patchHandler(
 
   try {
     const body = await request.json();
-    const parsed = bankAccountSchema.partial().safeParse(body);
+    const parsed = bankAccountUpdateSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
         { error: "Bad Request", message: "Validation failed", details: parsed.error.flatten() },

@@ -62,6 +62,8 @@ const companyTypeEnum = z.enum([
 ]);
 
 export const contactSchema = z.object({
+  // Present on a saved contact. It must survive form validation, or saving adds a copy.
+  id: z.string().optional(),
   name: z.string().min(1, "Name is required").max(200),
   designation: z.string().max(100).optional(),
   phone: z.string().max(50).optional(),
@@ -69,26 +71,39 @@ export const contactSchema = z.object({
   isPrimary: z.boolean().optional().default(false),
 });
 
-export const bankAccountSchema = z
-  .object({
-    bankName: z.string().min(1, "Bank name is required").max(200),
-    accountNumber: z.string().min(1, "Account number is required").max(50),
-    iban: z.string().max(34).optional(),
-    branchName: z.string().max(200).optional(),
-    isDefault: z.boolean().optional().default(false),
-  })
-  .refine(
-    (data) => {
-      if (!data.iban) return true;
-      return /^[A-Z]{2}[0-9]{2}[A-Z0-9]{4}[0-9]{7}([A-Z0-9]?){0,16}$/i.test(
-        data.iban.replace(/\s/g, "")
-      );
-    },
-    { message: "Invalid IBAN format", path: ["iban"] }
-  );
+/** A record id: 24 hexadecimal characters. Anything else can never match a record. */
+export const objectIdSchema = z.string().regex(/^[a-f0-9]{24}$/i, "Invalid id");
+
+/** Largest single amount the API accepts (1 billion), the same cap expenses already use. */
+export const MAX_AMOUNT = 1_000_000_000;
+
+const bankAccountFields = z.object({
+  id: z.string().optional(),
+  bankName: z.string().min(1, "Bank name is required").max(200),
+  accountNumber: z.string().min(1, "Account number is required").max(50),
+  iban: z.string().max(34).optional(),
+  branchName: z.string().max(200).optional(),
+  isDefault: z.boolean().optional().default(false),
+});
+
+const hasValidIban = (data: { iban?: string }) =>
+  !data.iban ||
+  /^[A-Z]{2}[0-9]{2}[A-Z0-9]{4}[0-9]{7}([A-Z0-9]?){0,16}$/i.test(data.iban.replace(/\s/g, ""));
+const IBAN_ERROR = { message: "Invalid IBAN format", path: ["iban"] };
+
+export const bankAccountSchema = bankAccountFields.refine(hasValidIban, IBAN_ERROR);
+
+/**
+ * For editing one field at a time. Built from the plain fields, because .partial() throws on a schema
+ * with a refinement. isDefault has no default here, so leaving it out does not switch it off.
+ */
+export const bankAccountUpdateSchema = bankAccountFields
+  .partial()
+  .extend({ isDefault: z.boolean().optional() })
+  .refine(hasValidIban, IBAN_ERROR);
 
 export const companySchema = z.object({
-  name: z.string().min(2, "Name must be at least 2 characters").max(200),
+  name: z.string().trim().min(2, "Name must be at least 2 characters").max(200),
   type: z.array(companyTypeEnum).min(1, "At least one company type is required"),
   address: z.string().max(500).optional(),
   city: z.string().max(100).optional(),
@@ -108,7 +123,7 @@ export const companyFormSchema = companySchema.refine(
 );
 
 export const companyUpdateSchema = z.object({
-  name: z.string().min(2).max(200).optional(),
+  name: z.string().trim().min(2, "Name must be at least 2 characters").max(200).optional(),
   type: z.array(companyTypeEnum).min(1).optional(),
   address: z.string().max(500).optional(),
   city: z.string().max(100).optional(),
@@ -118,9 +133,9 @@ export const companyUpdateSchema = z.object({
   paymentTerms: z.string().max(100).optional(),
   currency: z.string().max(10).optional(),
   taxNumber: z.string().max(50).optional(),
-  contacts: z.array(contactSchema.extend({ id: z.string().cuid().optional() })).optional(),
+  contacts: z.array(contactSchema.extend({ id: objectIdSchema.optional() })).optional(),
   bankAccounts: z
-    .array(bankAccountSchema.extend({ id: z.string().cuid().optional() }))
+    .array(bankAccountSchema.safeExtend({ id: objectIdSchema.optional() }))
     .optional(),
 });
 
@@ -146,7 +161,7 @@ export const stageStatusEnum = z.enum(["PENDING", "IN_PROGRESS", "COMPLETED", "S
 
 export const shipmentStageInputSchema = z.object({
   stageName: z.string().min(1, "Stage name is required").max(200),
-  companyId: z.string().min(1, "Company is required"),
+  companyId: objectIdSchema,
   stageOrder: z.number().int().min(0),
   notes: z.string().max(500).optional(),
 });
@@ -158,9 +173,9 @@ export const createShipmentSchema = z.object({
   goodsDescription: z.string().min(1, "Goods description is required").max(1000),
   containerNumber: z.string().max(50).optional(),
   awbNumber: z.string().max(50).optional(),
-  weight: z.number().nonnegative().optional(),
-  volume: z.number().nonnegative().optional(),
-  cargoValue: z.number().nonnegative().optional(),
+  weight: z.number().nonnegative().max(MAX_AMOUNT, "Value is too large").optional(),
+  volume: z.number().nonnegative().max(MAX_AMOUNT, "Value is too large").optional(),
+  cargoValue: z.number().nonnegative().max(MAX_AMOUNT, "Value is too large").optional(),
   currency: z.string().max(10).optional().default("AED"),
   isUrgent: z.boolean().optional().default(false),
   internalNotes: z.string().max(2000).optional(),
@@ -176,9 +191,9 @@ export const updateShipmentSchema = z.object({
   goodsDescription: z.string().min(1).max(1000).optional(),
   containerNumber: z.string().max(50).optional().nullable(),
   awbNumber: z.string().max(50).optional().nullable(),
-  weight: z.number().nonnegative().optional().nullable(),
-  volume: z.number().nonnegative().optional().nullable(),
-  cargoValue: z.number().nonnegative().optional().nullable(),
+  weight: z.number().nonnegative().max(MAX_AMOUNT, "Value is too large").optional().nullable(),
+  volume: z.number().nonnegative().max(MAX_AMOUNT, "Value is too large").optional().nullable(),
+  cargoValue: z.number().nonnegative().max(MAX_AMOUNT, "Value is too large").optional().nullable(),
   currency: z.string().max(10).optional(),
   isUrgent: z.boolean().optional(),
   internalNotes: z.string().max(2000).optional().nullable(),
@@ -194,7 +209,7 @@ export type ShipmentStatusUpdateInput = z.infer<typeof shipmentStatusUpdateSchem
 
 export const updateShipmentStageSchema = z.object({
   stageName: z.string().min(1).max(200).optional(),
-  companyId: z.string().min(1).optional(),
+  companyId: objectIdSchema.optional(),
   stageOrder: z.number().int().min(0).optional(),
   status: stageStatusEnum.optional(),
   startDate: z.coerce.date().optional().nullable(),
@@ -208,7 +223,7 @@ export const bulkStagesUpdateSchema = z.object({
     z.object({
       id: z.string().optional(),
       stageName: z.string().min(1).max(200),
-      companyId: z.string().min(1),
+      companyId: objectIdSchema,
       stageOrder: z.number().int().min(0),
       notes: z.string().max(500).optional(),
     })
@@ -226,6 +241,9 @@ function excelSerialToDate(n: number): Date {
   return new Date(utc);
 }
 
+/** The same limits as the shipment form. A blank cell is allowed. */
+const isImportableSize = (v: number | undefined) => v === undefined || (v >= 0 && v <= MAX_AMOUNT);
+
 export const bulkImportShipmentRowSchema = z.object({
   Type: z.enum(["IMPORT", "EXPORT", "Import", "Export"]).transform((v) => (String(v).toUpperCase() === "IMPORT" ? "IMPORT" : "EXPORT")),
   Origin: z.string().min(1),
@@ -233,9 +251,12 @@ export const bulkImportShipmentRowSchema = z.object({
   GoodsDescription: z.string().min(1),
   ContainerNumber: z.string().optional().default(""),
   AWBNumber: z.string().optional().default(""),
-  CargoValue: z.union([z.number(), z.string()]).optional().transform((v) => (typeof v === "string" ? parseFloat(v) || 0 : v ?? 0)),
-  Weight: z.union([z.number(), z.string()]).optional().transform((v) => (typeof v === "string" ? parseFloat(v) || undefined : v)),
-  Volume: z.union([z.number(), z.string()]).optional().transform((v) => (typeof v === "string" ? parseFloat(v) || undefined : v)),
+  CargoValue: z.union([z.number(), z.string()]).optional().transform((v) => (typeof v === "string" ? parseFloat(v) || 0 : v ?? 0))
+    .refine(isImportableSize, "CargoValue must be between 0 and 1,000,000,000"),
+  Weight: z.union([z.number(), z.string()]).optional().transform((v) => (typeof v === "string" ? parseFloat(v) || undefined : v))
+    .refine(isImportableSize, "Weight must be between 0 and 1,000,000,000"),
+  Volume: z.union([z.number(), z.string()]).optional().transform((v) => (typeof v === "string" ? parseFloat(v) || undefined : v))
+    .refine(isImportableSize, "Volume must be between 0 and 1,000,000,000"),
   OrderDate: z
     .union([z.coerce.date(), z.string(), z.number()])
     .optional()
@@ -265,32 +286,63 @@ export const paymentMethodEnum = z.enum([
   "ONLINE",
 ]);
 
+
+
+/** A payment amount: at least 0.01 (so it cannot round to zero) and not absurdly large. */
+const paymentAmountSchema = z
+  .number()
+  .min(0.01, "Amount must be at least 0.01")
+  .max(MAX_AMOUNT, "Amount is too large");
+
+/**
+ * A payment date: text or a date (never null/false, which would turn into 1970), from 2000 onwards,
+ * and not in the future (today is allowed, in any time zone).
+ */
+const paymentDateSchema = z
+  .union([z.string().min(1), z.date()], { error: "Enter a valid payment date" })
+  .transform((value) => new Date(value))
+  .refine((d) => !Number.isNaN(d.getTime()), { message: "Enter a valid payment date", abort: true })
+  .refine((d) => d.getTime() >= Date.UTC(2000, 0, 1), "Payment date is too far in the past")
+  .refine((d) => d.getTime() <= Date.now() + 24 * 60 * 60 * 1000, "Payment date cannot be in the future");
+
 export const invoiceLineItemSchema = z.object({
-  description: z.string().min(1, "Description is required").max(500),
-  quantity: z.number().positive("Quantity must be positive"),
-  unitRate: z.number().nonnegative("Unit rate must be non-negative"),
+  description: z.string().trim().min(1, "Description is required").max(500),
+  quantity: z.number().positive("Quantity must be positive").max(1_000_000, "Quantity is too large"),
+  unitRate: z.number().nonnegative("Unit rate must be non-negative").max(MAX_AMOUNT, "Unit rate is too large"),
   taxRate: z.number().min(0).max(100).optional().default(0),
 });
 
+/** Invoices are issued in AED only. Any other currency is rejected instead of being silently replaced. */
+const invoiceCurrencySchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .refine((c) => c === "AED", "Only AED invoices are supported");
+
+/** Withholding tax is not supported yet. A value other than 0 is rejected instead of being silently dropped. */
+const invoiceWithholdingSchema = z
+  .number()
+  .refine((n) => n === 0, "Withholding tax is not supported yet");
+
 export const createInvoiceSchema = z.object({
-  shipmentId: z.string().min(1, "Shipment is required"),
-  companyId: z.string().min(1, "Company is required"),
+  shipmentId: objectIdSchema,
+  companyId: objectIdSchema,
   dueDate: z.coerce.date().optional(),
-  currency: z.string().max(10).optional().default("AED"),
+  currency: invoiceCurrencySchema.optional().default("AED"),
   taxRate: z.number().min(0).max(100).optional().default(0),
-  withholdingTax: z.number().nonnegative().optional().default(0),
+  withholdingTax: invoiceWithholdingSchema.optional().default(0),
   notes: z.string().max(2000).optional(),
   lineItems: z.array(invoiceLineItemSchema).min(1, "At least one line item is required"),
 });
 export type CreateInvoiceInput = z.infer<typeof createInvoiceSchema>;
 
 export const updateInvoiceSchema = z.object({
-  companyId: z.string().min(1).optional(),
-  shipmentId: z.string().min(1).optional(),
+  companyId: objectIdSchema.optional(),
+  shipmentId: objectIdSchema.optional(),
   dueDate: z.coerce.date().optional(),
-  currency: z.string().max(10).optional(),
+  currency: invoiceCurrencySchema.optional(),
   taxRate: z.number().min(0).max(100).optional(),
-  withholdingTax: z.number().nonnegative().optional(),
+  withholdingTax: invoiceWithholdingSchema.optional(),
   notes: z.string().max(2000).optional().nullable(),
   lineItems: z.array(invoiceLineItemSchema).min(1).optional(),
 });
@@ -302,8 +354,8 @@ export const cancelInvoiceSchema = z.object({
 export type CancelInvoiceInput = z.infer<typeof cancelInvoiceSchema>;
 
 export const recordPaymentSchema = z.object({
-  amount: z.number().positive("Amount must be positive"),
-  paymentDate: z.coerce.date(),
+  amount: paymentAmountSchema,
+  paymentDate: paymentDateSchema,
   method: paymentMethodEnum,
   referenceNumber: z.string().max(100).optional(),
   bankName: z.string().max(200).optional(),
@@ -312,9 +364,9 @@ export const recordPaymentSchema = z.object({
 export type RecordPaymentInput = z.infer<typeof recordPaymentSchema>;
 
 export const recordAdvancePaymentSchema = z.object({
-  companyId: z.string().min(1, "Company is required"),
-  amount: z.number().positive("Amount must be positive"),
-  paymentDate: z.coerce.date(),
+  companyId: objectIdSchema,
+  amount: paymentAmountSchema,
+  paymentDate: paymentDateSchema,
   notes: z.string().max(500).optional(),
 });
 export type RecordAdvancePaymentInput = z.infer<typeof recordAdvancePaymentSchema>;

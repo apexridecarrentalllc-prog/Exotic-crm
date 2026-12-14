@@ -5,6 +5,7 @@ import { compare } from "bcryptjs";
 import { prisma } from "./prisma";
 import { authConfig } from "./auth.config";
 import type { UserRole } from "@/types";
+import { beginLoginAttempt, clientIp } from "@/lib/login-rate-limit";
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   ...authConfig,
@@ -15,21 +16,28 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
       },
-      async authorize(credentials) {
+      async authorize(credentials, request) {
         if (!credentials?.email || !credentials?.password) return null;
 
-        const user = await prisma.user.findUnique({
-          where: { email: (credentials.email as string).trim().toLowerCase() },
-        });
+        const email = (credentials.email as string).trim().toLowerCase();
+        const ip = clientIp(request?.headers);
 
-        if (!user?.password) return null;
-        if (!user.isActive) return null;
+        // Too many wrong passwords: refuse without even checking, so the lock cannot be used to guess.
+        const attempt = await beginLoginAttempt(email, ip);
+        if (!attempt) return null;
 
-        const valid = await compare(
-          credentials.password as string,
-          user.password
-        );
-        if (!valid) return null;
+        let user;
+        let valid: boolean | null = null;
+        try {
+          user = await prisma.user.findUnique({ where: { email } });
+          valid =
+            !!user?.password &&
+            user.isActive &&
+            (await compare(credentials.password as string, user.password));
+        } finally {
+          attempt.finish(valid);
+        }
+        if (!user || !valid) return null;
 
         await prisma.user.update({
           where: { id: user.id },

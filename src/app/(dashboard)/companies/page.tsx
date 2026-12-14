@@ -40,6 +40,7 @@ type ApiResponse = {
   limit: number;
   totalPages: number;
   summary?: { receivable: number; customerCredit: number };
+  financialVisible?: boolean;
 };
 
 function getTypeLabel(value: string): string {
@@ -100,10 +101,11 @@ export default function CompaniesPage() {
 
   const totalCompanies = data?.total ?? 0;
   const activeCount = data?.data ? data.data.filter((c) => c.isActive).length : 0;
+  const showMoney = data?.financialVisible !== false;
   const receivable = data?.summary?.receivable ?? 0;
   const customerCredit = data?.summary?.customerCredit ?? 0;
 
-  const columns: DataTableColumn<CompanyRow>[] = [
+  const allColumns: DataTableColumn<CompanyRow>[] = [
     {
       id: "name",
       header: "Company Name",
@@ -225,6 +227,10 @@ export default function CompaniesPage() {
       ),
     },
   ];
+  // Balances and invoiced totals are financial data; roles without access do not see those columns.
+  const columns = showMoney
+    ? allColumns
+    : allColumns.filter((c) => c.id !== "outstandingBalance" && c.id !== "totalInvoiced");
 
   return (
     <div className="space-y-6">
@@ -280,18 +286,22 @@ export default function CompaniesPage() {
           <span className="text-sm text-muted-foreground">Active</span>
           <p className="text-xl font-semibold">{activeCount}</p>
         </div>
+        {showMoney && (
+          <>
         <div>
-          <span className="text-sm text-muted-foreground">Total Receivable</span>
-          <p className="text-xl font-semibold tabular-nums">
-            {DEFAULT_CURRENCY} {receivable.toLocaleString()}
-          </p>
-        </div>
-        <div>
-          <span className="text-sm text-muted-foreground">Customer Credit</span>
-          <p className="text-xl font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-            {DEFAULT_CURRENCY} {customerCredit.toLocaleString()}
-          </p>
-        </div>
+              <span className="text-sm text-muted-foreground">Total Receivable</span>
+              <p className="text-xl font-semibold tabular-nums">
+                {DEFAULT_CURRENCY} {receivable.toLocaleString()}
+              </p>
+            </div>
+            <div>
+              <span className="text-sm text-muted-foreground">Customer Credit</span>
+              <p className="text-xl font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                {DEFAULT_CURRENCY} {customerCredit.toLocaleString()}
+              </p>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Table - desktop */}
@@ -348,16 +358,18 @@ export default function CompaniesPage() {
                 <div className="mt-3 text-sm text-muted-foreground">
                   {company.primaryContact?.name ?? "—"} {company.primaryContact?.phone && `· ${company.primaryContact.phone}`}
                 </div>
-                <div className="mt-2 flex justify-between text-sm">
-                  <span>Balance</span>
-                  <span
-                    className={cn(
-                      company.outstandingBalance > 0 ? "text-destructive" : "text-emerald-600"
-                    )}
-                  >
-                    {DEFAULT_CURRENCY} {company.outstandingBalance.toLocaleString()}
-                  </span>
-                </div>
+                {showMoney && (
+                  <div className="mt-2 flex justify-between text-sm">
+                    <span>Balance</span>
+                    <span
+                      className={cn(
+                        company.outstandingBalance > 0 ? "text-destructive" : "text-emerald-600"
+                      )}
+                    >
+                      {DEFAULT_CURRENCY} {company.outstandingBalance.toLocaleString()}
+                    </span>
+                  </div>
+                )}
               </div>
             </Link>
           ))

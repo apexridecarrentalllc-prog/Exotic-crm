@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { withAuth } from "@/lib/auth-helpers";
+import { withAuth, canViewFinancials } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/auth-helpers";
 import { updateShipmentSchema } from "@/lib/validations";
@@ -56,9 +56,14 @@ async function getHandler(
       },
     }));
 
+    // Invoices and payments are financial data; other roles get the shipment without them.
+    const session = await (await import("@/lib/auth")).auth();
+    const showMoney = canViewFinancials(session?.user?.role);
+
     return NextResponse.json({
       ...shipment,
-      invoices: invoicesWithSummary,
+      invoices: showMoney ? invoicesWithSummary : [],
+      financialVisible: showMoney,
     });
   } catch (error) {
     console.error("GET /api/shipments/[id]:", error);

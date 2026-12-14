@@ -69,6 +69,7 @@ type CompanyDetail = {
     branchName: string | null;
     isDefault: boolean;
   }>;
+  financialVisible?: boolean;
   financialSummary: { totalInvoiced: number; totalPaid: number; outstanding: number };
   recentInvoices: Array<{
     id: string;
@@ -155,10 +156,13 @@ function CompanyDetailContent() {
     enabled: !!id,
   });
 
+  // Roles without access to financial data do not see the money tabs, and those requests are not sent.
+  const showMoney = company?.financialVisible !== false;
+
   const { data: invoicesData } = useQuery({
     queryKey: ["company-invoices", id],
     queryFn: () => fetchCompanyInvoices(id),
-    enabled: !!id && (tabFromUrl === "invoices" || tabFromUrl === "overview"),
+    enabled: !!id && !!company && showMoney && (tabFromUrl === "invoices" || tabFromUrl === "overview"),
   });
 
   const { data: shipmentsData } = useQuery({
@@ -170,7 +174,7 @@ function CompanyDetailContent() {
   const { data: ledgerData, isLoading: ledgerLoading } = useQuery({
     queryKey: ["company-ledger", id, ledgerFrom || undefined, ledgerTo || undefined],
     queryFn: () => fetchLedger(id, ledgerFrom || undefined, ledgerTo || undefined),
-    enabled: !!id && tabFromUrl === "ledger",
+    enabled: !!id && showMoney && tabFromUrl === "ledger",
   });
 
   const handleLedgerDateChange = useCallback((from: string, to: string) => {
@@ -204,7 +208,10 @@ function CompanyDetailContent() {
   const invoices = invoicesData?.data ?? [];
   const shipments = shipmentsData?.data ?? [];
   const ledgerEntries = ledgerData?.entries ?? [];
-  const activeTab = ["overview", "financial", "shipments", "invoices", "ledger"].includes(tabFromUrl) ? tabFromUrl : "overview";
+  const visibleTabs = showMoney
+    ? ["overview", "financial", "shipments", "invoices", "ledger"]
+    : ["overview", "shipments"];
+  const activeTab = visibleTabs.includes(tabFromUrl) ? tabFromUrl : "overview";
 
   const setTab = (value: string) => {
     router.push(`/companies/${id}?tab=${value}`);
@@ -270,10 +277,10 @@ function CompanyDetailContent() {
       <Tabs value={activeTab} onValueChange={setTab} className="space-y-4">
         <TabsList className="flex flex-wrap gap-1">
           <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="financial">Financial Summary</TabsTrigger>
+          {showMoney && <TabsTrigger value="financial">Financial Summary</TabsTrigger>}
           <TabsTrigger value="shipments">Shipments</TabsTrigger>
-          <TabsTrigger value="invoices">Invoices</TabsTrigger>
-          <TabsTrigger value="ledger">Ledger</TabsTrigger>
+          {showMoney && <TabsTrigger value="invoices">Invoices</TabsTrigger>}
+          {showMoney && <TabsTrigger value="ledger">Ledger</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="overview" className="space-y-6">

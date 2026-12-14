@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
+import { lockInvoice, serializedTransaction } from "@/lib/serialized-transaction";
 import { createAuditLog } from "@/lib/auth-helpers";
 import { cancelInvoiceSchema } from "@/lib/validations";
 
@@ -26,28 +27,6 @@ async function postHandler(
       );
     }
 
-    const existing = await prisma.invoice.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json(
-        { error: "Not Found", message: "Invoice not found" },
-        { status: 404 }
-      );
-    }
-
-    if (existing.status === "PAID") {
-      return NextResponse.json(
-        { error: "Forbidden", message: "Cannot cancel a fully paid invoice" },
-        { status: 403 }
-      );
-    }
-
-    if (existing.status === "CANCELLED") {
-      return NextResponse.json(
-        { error: "Forbidden", message: "Invoice is already cancelled" },
-        { status: 403 }
-      );
-    }
-
     const session = await (await import("@/lib/auth")).auth();
     const userId = session?.user?.id;
     if (!userId) {
@@ -55,14 +34,44 @@ async function postHandler(
     }
 
     const cancelledAt = new Date();
-    await prisma.invoice.update({
-      where: { id },
-      data: {
-        status: "CANCELLED",
-        cancelledAt,
-        cancelReason: parsed.data.reason,
-      },
+    // Check the status and change it in one step, so a payment cannot slip in between.
+    const outcome = await serializedTransaction(async (tx) => {
+      await lockInvoice(tx, id);
+      const existing = await tx.invoice.findUnique({ where: { id } });
+      if (!existing) {
+        return NextResponse.json(
+          { error: "Not Found", message: "Invoice not found" },
+          { status: 404 }
+        );
+      }
+
+      if (existing.status === "PAID") {
+        return NextResponse.json(
+          { error: "Forbidden", message: "Cannot cancel a fully paid invoice" },
+          { status: 403 }
+        );
+      }
+
+      if (existing.status === "CANCELLED") {
+        return NextResponse.json(
+          { error: "Forbidden", message: "Invoice is already cancelled" },
+          { status: 403 }
+        );
+      }
+
+      await tx.invoice.update({
+        where: { id },
+        data: {
+          status: "CANCELLED",
+          cancelledAt,
+          cancelReason: parsed.data.reason,
+        },
+      });
+      return { existing };
     });
+    if (outcome instanceof NextResponse) return outcome;
+    const { existing } = outcome;
+
 
     await createAuditLog(
       userId,

@@ -338,9 +338,9 @@ export default function ShipmentDetailPage() {
         <TabsList className="flex flex-wrap gap-1">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="stages">Stages & Companies</TabsTrigger>
-          <TabsTrigger value="invoices">Invoices</TabsTrigger>
+          {hasRole("ACCOUNTS_MANAGER") && <TabsTrigger value="invoices">Invoices</TabsTrigger>}
           <TabsTrigger value="documents">Documents</TabsTrigger>
-          <TabsTrigger value="transactions">Transactions</TabsTrigger>
+          {hasRole("ACCOUNTS_MANAGER") && <TabsTrigger value="transactions">Transactions</TabsTrigger>}
           {hasRole("ACCOUNTS_MANAGER") && <TabsTrigger value="expenses">Expenses & Profit</TabsTrigger>}
           <TabsTrigger value="comments">Comments & Activity</TabsTrigger>
         </TabsList>

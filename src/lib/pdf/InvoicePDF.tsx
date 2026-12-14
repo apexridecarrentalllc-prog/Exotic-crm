@@ -691,6 +691,18 @@ export function InvoicePDF({ invoice }: { invoice: InvoicePDFData }) {
             <Text style={styles.wordsText}>{keepLastWordsTogether(`${amountInWords(invoice.totalAmount, "AED")} Only`)}</Text>
           </View>
           <View style={styles.totalsBox}>
+            {(invoice.taxAmount ?? 0) > 0 ? (
+              <View style={styles.settleBox}>
+                <View style={styles.settleRow}>
+                  <Text style={styles.settleLabel}>Subtotal</Text>
+                  <Text style={styles.settleValue}>AED {formatMoney(invoice.subtotal)}</Text>
+                </View>
+                <View style={styles.settleRow}>
+                  <Text style={styles.settleLabel}>Tax ({invoice.taxRate ?? 0}%)</Text>
+                  <Text style={styles.settleValue}>AED {formatMoney(invoice.taxAmount ?? 0)}</Text>
+                </View>
+              </View>
+            ) : null}
             <View style={styles.grandTotalBox}>
               <Text style={styles.grandLabel}>Total</Text>
               <Text style={styles.grandValue}>AED {formatMoney(invoice.totalAmount)}</Text>
@@ -709,6 +721,15 @@ export function InvoicePDF({ invoice }: { invoice: InvoicePDFData }) {
             ) : null}
           </View>
         </View>
+
+        {invoice.notes?.trim() ? (
+          <View>
+            <Text style={styles.sectionLabel}>Notes</Text>
+            <View style={styles.cargoCard}>
+              <Text style={styles.cargoValue}>{breakLongWords(invoice.notes.trim(), 70)}</Text>
+            </View>
+          </View>
+        ) : null}
 
         {invoice.showBankDetails !== false ? (
           <View style={styles.paymentSection} wrap={false}>

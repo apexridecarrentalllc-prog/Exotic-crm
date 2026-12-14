@@ -3,13 +3,15 @@ import type { Prisma } from "@prisma/client";
 import { withAuth } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/auth-helpers";
-import { createInvoiceSchema } from "@/lib/validations";
-import { toNum } from "@/lib/utils";
+import { createInvoiceSchema, MAX_AMOUNT } from "@/lib/validations";
+import { toNum, safeInt } from "@/lib/utils";
 import { generateInvoiceNumber } from "@/lib/invoice-number";
 import { createNotificationForRole } from "@/lib/notifications";
 import { parseISO, isValid, startOfDay } from "date-fns";
 import { escapeRegex } from "@/lib/search";
 import { roundMoney } from "@/lib/money";
+import { validateQuery } from "@/lib/query-params";
+import { InvoiceStatus } from "@prisma/client";
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 10;
@@ -23,6 +25,8 @@ async function getHandler(request: NextRequest) {
     const limitFinancialData = role === "OPERATIONS_STAFF";
 
     const { searchParams } = new URL(request.url);
+    const badQuery = validateQuery(searchParams, { status: { oneOf: Object.values(InvoiceStatus) }, companyId: { id: true }, shipmentId: { id: true } });
+    if (badQuery) return badQuery;
     const search = searchParams.get("search")?.trim() || undefined;
     const status = searchParams.get("status") || undefined;
     const companyId = searchParams.get("companyId") || undefined;
@@ -30,8 +34,8 @@ async function getHandler(request: NextRequest) {
     const startDateParam = searchParams.get("startDate");
     const endDateParam = searchParams.get("endDate");
     const overdueOnly = searchParams.get("overdueOnly") === "true";
-    const page = Math.max(1, parseInt(searchParams.get("page") ?? String(DEFAULT_PAGE), 10));
-    const limit = Math.min(50, Math.max(1, parseInt(searchParams.get("limit") ?? String(DEFAULT_LIMIT), 10)));
+    const page = Math.max(1, safeInt(searchParams.get("page"), DEFAULT_PAGE));
+    const limit = Math.min(50, Math.max(1, safeInt(searchParams.get("limit"), DEFAULT_LIMIT)));
     const sortBy = SORT_FIELDS.includes(searchParams.get("sortBy") as (typeof SORT_FIELDS)[number])
       ? (searchParams.get("sortBy") as (typeof SORT_FIELDS)[number])
       : "createdAt";
@@ -138,6 +142,18 @@ async function postHandler(request: NextRequest) {
 
     const { shipmentId, companyId, dueDate, lineItems } = parsed.data;
 
+    // The shipment and the company must exist, so a wrong id gives a clear 404 instead of a server error.
+    const [shipmentExists, companyExists] = await Promise.all([
+      prisma.shipment.findUnique({ where: { id: shipmentId }, select: { id: true } }),
+      prisma.company.findUnique({ where: { id: companyId }, select: { id: true } }),
+    ]);
+    if (!shipmentExists || !companyExists) {
+      return NextResponse.json(
+        { error: "Not Found", message: !shipmentExists ? "Shipment not found" : "Company not found" },
+        { status: 404 }
+      );
+    }
+
     let subtotal = 0;
     const lineItemData = lineItems.map((line, i) => {
       const amount = roundMoney(line.quantity * line.unitRate);
@@ -152,8 +168,13 @@ async function postHandler(request: NextRequest) {
       };
     });
 
-    const taxAmount = 0;
-    const totalAmount = subtotal;
+    // Tax is a percentage of the subtotal; the total includes it. Currency is always AED (validated).
+    const taxRate = parsed.data.taxRate ?? 0;
+    const taxAmount = roundMoney((subtotal * taxRate) / 100);
+    const totalAmount = roundMoney(subtotal + taxAmount);
+    if (totalAmount > MAX_AMOUNT) {
+      return NextResponse.json({ error: "Bad Request", message: "Invoice total is too large" }, { status: 400 });
+    }
     const balanceAmount = totalAmount;
 
     const invoiceNumber = await generateInvoiceNumber();
@@ -171,13 +192,13 @@ async function postHandler(request: NextRequest) {
         currency: "AED",
         exchangeRate: 1,
         subtotal,
-        taxRate: 0,
+        taxRate,
         taxAmount,
         withholdingTax: 0,
         totalAmount,
         paidAmount: 0,
         balanceAmount,
-        notes: undefined,
+        notes: parsed.data.notes?.trim() || undefined,
         lineItems: {
           create: lineItemData.map((line) => ({
             description: line.description,
@@ -238,7 +259,7 @@ async function postHandler(request: NextRequest) {
   }
 }
 
-export const GET = withAuth(getHandler);
+export const GET = withAuth(getHandler, { roles: ["SUPER_ADMIN", "ADMIN", "ACCOUNTS_MANAGER"] });
 export const POST = withAuth(postHandler, {
   roles: ["SUPER_ADMIN", "ADMIN", "ACCOUNTS_MANAGER"],
 });

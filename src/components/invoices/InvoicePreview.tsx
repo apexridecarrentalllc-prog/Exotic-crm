@@ -12,6 +12,9 @@ export interface InvoicePreviewProps {
   lineItems: LineItemRow[];
   subtotal: number;
   totalAmount: number;
+  taxRate?: number;
+  taxAmount?: number;
+  notes?: string | null;
   isPreview?: boolean;
   className?: string;
 }
@@ -23,6 +26,10 @@ export function InvoicePreview({
   companyAddress,
   shipmentReference,
   lineItems,
+  subtotal,
+  taxRate = 0,
+  taxAmount = 0,
+  notes,
   totalAmount,
   isPreview = true,
   className = "",
@@ -87,11 +94,30 @@ export function InvoicePreview({
         </div>
 
         <div className="ml-auto w-56">
+          {taxAmount > 0 && (
+            <div className="space-y-1 px-3 py-1 text-[#4B6B38]">
+              <div className="flex justify-between">
+                <span>Subtotal</span>
+                <span className="tabular-nums">AED {formatAmount(subtotal)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Tax ({taxRate}%)</span>
+                <span className="tabular-nums">AED {formatAmount(taxAmount)}</span>
+              </div>
+            </div>
+          )}
           <div className="flex justify-between bg-[#3F730A] text-white font-semibold px-3 py-2">
             <span>Total</span>
             <span>AED {formatAmount(totalAmount)}</span>
           </div>
         </div>
+
+        {notes && (
+          <div>
+            <p className="text-[#3F730A] text-xs uppercase tracking-wide">Notes</p>
+            <p className="whitespace-pre-wrap">{notes}</p>
+          </div>
+        )}
       </div>
     </div>
   );

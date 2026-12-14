@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth-helpers";
+import { allCompaniesExist } from "@/lib/company-exists";
 import { generateStatementPdfBuffer } from "@/lib/pdf/generate-statement-pdf";
 
 async function getHandler(
@@ -15,6 +16,10 @@ async function getHandler(
   }
 
   try {
+    if (!(await allCompaniesExist([companyId]))) {
+      return NextResponse.json({ error: "Not Found", message: "Company not found" }, { status: 404 });
+    }
+
     const { searchParams } = new URL(request.url);
     const fromDate = searchParams.get("from") ?? undefined;
     const toDate = searchParams.get("to") ?? undefined;
@@ -39,4 +44,4 @@ async function getHandler(
   }
 }
 
-export const GET = withAuth(getHandler);
+export const GET = withAuth(getHandler, { roles: ["SUPER_ADMIN", "ADMIN", "ACCOUNTS_MANAGER"] });
