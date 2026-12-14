@@ -66,7 +66,7 @@ async function fetchUsers() {
 }
 
 export default function AuditLogPage() {
-  const { hasAnyRole } = useAuth();
+  const { hasAnyRole, isLoading: sessionLoading } = useAuth();
   const [userId, setUserId] = React.useState("");
   const [entityType, setEntityType] = React.useState("");
   const [startDate, setStartDate] = React.useState("");
@@ -90,6 +90,19 @@ export default function AuditLogPage() {
     queryFn: () => fetchAuditLog({ userId: userId || undefined, entityType: entityType || undefined, startDate: startDate || undefined, endDate: endDate || undefined, page, limit }),
     enabled: canAccess,
   });
+
+  // While the login session is still loading the role is unknown, so show a spinner instead of
+  // flashing "no permission" to someone who does have access.
+  if (sessionLoading) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Audit Log" />
+        <div className="flex justify-center py-12">
+          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+        </div>
+      </div>
+    );
+  }
 
   if (!canAccess) {
     return (
@@ -140,7 +153,7 @@ export default function AuditLogPage() {
               <Input
                 value={entityType}
                 onChange={(e) => setEntityType(e.target.value)}
-                placeholder="e.g. Invoice, Shipment"
+                placeholder="e.g. Invoice, Shipment (not case sensitive)"
               />
             </div>
             <div className="space-y-2">
@@ -183,6 +196,13 @@ export default function AuditLogPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
+                    {entries.length === 0 && (
+                      <TableRow className="hover:bg-transparent">
+                        <TableCell colSpan={6} className="py-10 text-center text-muted-foreground">
+                          No audit entries match these filters.
+                        </TableCell>
+                      </TableRow>
+                    )}
                     {entries.map((row) => (
                       <TableRow
                         key={row.id}

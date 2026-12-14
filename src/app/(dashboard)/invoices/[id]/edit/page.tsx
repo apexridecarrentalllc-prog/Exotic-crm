@@ -11,11 +11,13 @@ import { Label } from "@/components/ui/Label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { InvoiceLineItemsEditor, type LineItemRow } from "@/components/invoices/InvoiceLineItemsEditor";
 import { InvoiceTotals } from "@/components/invoices/InvoiceTotals";
+import { TaxRateInput } from "@/components/invoices/TaxRateInput";
 import { InvoiceStatusBadge } from "@/components/invoices/InvoiceStatusBadge";
 import { formatAmount } from "@/lib/invoice-constants";
 import { useBeforeUnload } from "@/hooks/useBeforeUnload";
 import { AlertTriangle, Building2, Loader2, Lock, Package } from "lucide-react";
 import toast from "react-hot-toast";
+import { roundMoney } from "@/lib/money";
 
 const EDITABLE_STATUSES = ["DRAFT", "SENT", "PARTIALLY_PAID", "OVERDUE"];
 
@@ -25,6 +27,7 @@ type InvoiceDetail = {
   status: string;
   dueDate: string;
   notes?: string | null;
+  taxRate: number;
   paidAmount: number;
   company: { id: string; name: string };
   shipment: { id: string; referenceNumber: string };
@@ -64,6 +67,7 @@ export default function EditInvoicePage() {
   const [lineItems, setLineItems] = React.useState<LineItemRow[]>([]);
   const [dueDate, setDueDate] = React.useState("");
   const [notes, setNotes] = React.useState("");
+  const [taxRate, setTaxRate] = React.useState(0);
   const [shipmentId, setShipmentId] = React.useState("");
   const [companyId, setCompanyId] = React.useState("");
   const [shipmentSearch, setShipmentSearch] = React.useState("");
@@ -91,11 +95,13 @@ export default function EditInvoicePage() {
       );
       setDueDate(invoice.dueDate.slice(0, 10));
       setNotes(invoice.notes ?? "");
+      setTaxRate(invoice.taxRate ?? 0);
       setShipmentId(invoice.shipment.id);
       setCompanyId(invoice.company.id);
       initialSnapshot.current = JSON.stringify({
         dueDate: invoice.dueDate.slice(0, 10),
         notes: invoice.notes ?? "",
+        taxRate: invoice.taxRate ?? 0,
         shipmentId: invoice.shipment.id,
         companyId: invoice.company.id,
         lines: invoice.lineItems.map((li) => [li.description, li.quantity, li.unitRate]),
@@ -135,7 +141,8 @@ export default function EditInvoicePage() {
     () => lineItems.reduce((s, row) => s + row.quantity * row.unitRate, 0),
     [lineItems]
   );
-  const totalAmount = subtotal;
+  const taxAmount = roundMoney((subtotal * taxRate) / 100);
+  const totalAmount = roundMoney(subtotal + taxAmount);
   const paidAmount = invoice?.paidAmount ?? 0;
   const belowPaid = totalAmount < paidAmount;
 
@@ -144,6 +151,7 @@ export default function EditInvoicePage() {
     JSON.stringify({
       dueDate,
       notes,
+      taxRate,
       shipmentId,
       companyId,
       lines: lineItems.map((r) => [r.description, r.quantity, r.unitRate]),
@@ -178,6 +186,7 @@ export default function EditInvoicePage() {
           ...(canChangeParties ? { shipmentId, companyId } : {}),
           dueDate: dueDate ? new Date(dueDate).toISOString() : undefined,
           notes: notes.trim() || null,
+          taxRate,
           lineItems: validLines.map((r) => ({
             description: r.description.trim(),
             quantity: r.quantity,
@@ -358,6 +367,10 @@ export default function EditInvoicePage() {
                   />
                 </div>
                 <InvoiceLineItemsEditor items={lineItems} onChange={setLineItems} />
+                <div className="space-y-2 sm:max-w-xs">
+                  <Label htmlFor="edit-tax-rate">Tax %</Label>
+                  <TaxRateInput id="edit-tax-rate" value={taxRate} onChange={setTaxRate} className="h-10" />
+                </div>
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <Label htmlFor="edit-notes">Notes</Label>
@@ -382,7 +395,7 @@ export default function EditInvoicePage() {
               <CardTitle className="text-base">Totals</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
-              <InvoiceTotals subtotal={subtotal} totalAmount={totalAmount} />
+              <InvoiceTotals subtotal={subtotal} taxRate={taxRate} taxAmount={taxAmount} totalAmount={totalAmount} />
               {paidAmount > 0 && (
                 <div className="space-y-1 border-t pt-3 text-sm">
                   <p className="flex justify-between">

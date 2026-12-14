@@ -264,6 +264,8 @@ export interface DashboardApiResponse {
     pendingDocuments: number;
     shipmentsThisMonth: number;
     revenueGrowth: number;
+    /** False for roles that may not see money figures; those figures are then zero and the money lists are empty. */
+    financialVisible?: boolean;
   };
   recentShipments: Array<{
     id: string;

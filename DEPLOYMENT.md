@@ -27,6 +27,9 @@ You'll need to configure these environment variables in Render:
 - `EMAIL_PASSWORD` - SMTP password
 - `EMAIL_FROM` - Default sender email address
 
+### Optional (Login protection, only when not hosted on Render)
+- `CLIENT_IP_HEADER` - Header in which your own proxy puts the visitor's IP address, overwriting whatever the visitor sent (e.g. `x-real-ip`). Without it, wrong passwords are limited per email only, not per address. Render needs no setting.
+
 ## Deployment Steps
 
 ### 1. Prepare MongoDB Database

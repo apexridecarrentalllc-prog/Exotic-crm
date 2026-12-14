@@ -2,16 +2,21 @@
 
 import Link from "next/link";
 import { Package, FileText, Banknote, Building2 } from "lucide-react";
+import { useAuth } from "@/hooks/useAuth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 
 const actions = [
-  { href: "/shipments/new", label: "New Shipment", icon: Package },
-  { href: "/invoices/new", label: "New Invoice", icon: FileText },
-  { href: "/transactions", label: "Record Payment", icon: Banknote },
-  { href: "/companies/new", label: "Add Company", icon: Building2 },
+  { href: "/shipments/new", label: "New Shipment", icon: Package, role: "OPERATIONS_STAFF" as const },
+  { href: "/invoices/new", label: "New Invoice", icon: FileText, role: "ACCOUNTS_MANAGER" as const },
+  { href: "/transactions", label: "Record Payment", icon: Banknote, role: "ACCOUNTS_MANAGER" as const },
+  { href: "/companies/new", label: "Add Company", icon: Building2, role: "ACCOUNTS_MANAGER" as const },
 ];
 
 export function QuickActions() {
+  const { hasRole } = useAuth();
+  const allowed = actions.filter((a) => hasRole(a.role));
+  if (allowed.length === 0) return null;
+
   return (
     <Card>
       <CardHeader>
@@ -19,7 +24,7 @@ export function QuickActions() {
       </CardHeader>
       <CardContent>
         <div className="grid gap-3 sm:grid-cols-2">
-          {actions.map(({ href, label, icon: Icon }) => (
+          {allowed.map(({ href, label, icon: Icon }) => (
             <Link
               key={href}
               href={href}

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
+import { allCompaniesExist } from "@/lib/company-exists";
 import { shipmentStageInputSchema, bulkStagesUpdateSchema } from "@/lib/validations";
 
 async function getHandler(
@@ -143,6 +144,10 @@ async function putHandler(
         { error: "Not Found", message: "Shipment not found" },
         { status: 404 }
       );
+    }
+
+    if (!(await allCompaniesExist(parsed.data.stages.map((st) => st.companyId)))) {
+      return NextResponse.json({ error: "Not Found", message: "Company not found" }, { status: 404 });
     }
 
     await prisma.$transaction(

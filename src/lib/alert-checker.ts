@@ -38,8 +38,9 @@ export async function checkOverdueInvoices(): Promise<number> {
   for (const inv of overdueInvoices) {
     if (recentNotificationInvoiceIds.has(inv.id)) continue;
 
-    await prisma.invoice.update({
-      where: { id: inv.id },
+    // Only if it is still unpaid: it may have been paid or cancelled since the list was read.
+    await prisma.invoice.updateMany({
+      where: { id: inv.id, status: { in: ["SENT", "PARTIALLY_PAID", "OVERDUE"] } },
       data: { status: "OVERDUE" },
     });
     await createNotificationForRoles(

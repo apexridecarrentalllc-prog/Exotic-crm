@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
+import { lockInvoice, serializedTransaction } from "@/lib/serialized-transaction";
 import { createAuditLog } from "@/lib/auth-helpers";
 import { getTransporter, getFrom } from "@/lib/email";
 
@@ -17,27 +18,6 @@ async function postHandler(
   }
 
   try {
-    const invoice = await prisma.invoice.findUnique({
-      where: { id },
-      include: {
-        company: { include: { contacts: { where: { isPrimary: true }, take: 1 } } },
-      },
-    });
-
-    if (!invoice) {
-      return NextResponse.json(
-        { error: "Not Found", message: "Invoice not found" },
-        { status: 404 }
-      );
-    }
-
-    if (invoice.status !== "DRAFT") {
-      return NextResponse.json(
-        { error: "Forbidden", message: "Only draft invoices can be approved" },
-        { status: 403 }
-      );
-    }
-
     const session = await (await import("@/lib/auth")).auth();
     const userId = session?.user?.id;
     if (!userId) {
@@ -46,15 +26,44 @@ async function postHandler(
 
     const approvedAt = new Date();
     const sentAt = new Date();
-    await prisma.invoice.update({
-      where: { id },
-      data: {
-        status: "SENT",
-        approvedById: userId,
-        approvedAt,
-        sentAt,
-      },
+    // Check the status and change it in one step, so a payment cannot slip in between.
+    const outcome = await serializedTransaction(async (tx) => {
+      await lockInvoice(tx, id);
+      const invoice = await tx.invoice.findUnique({
+        where: { id },
+        include: {
+          company: { include: { contacts: { where: { isPrimary: true }, take: 1 } } },
+        },
+      });
+
+      if (!invoice) {
+        return NextResponse.json(
+          { error: "Not Found", message: "Invoice not found" },
+          { status: 404 }
+        );
+      }
+
+      if (invoice.status !== "DRAFT") {
+        return NextResponse.json(
+          { error: "Forbidden", message: "Only draft invoices can be approved" },
+          { status: 403 }
+        );
+      }
+
+      await tx.invoice.update({
+        where: { id },
+        data: {
+          status: "SENT",
+          approvedById: userId,
+          approvedAt,
+          sentAt,
+        },
+      });
+      return { invoice };
     });
+    if (outcome instanceof NextResponse) return outcome;
+    const { invoice } = outcome;
+
 
     const primaryContact = invoice.company.contacts[0];
     if (primaryContact?.email) {

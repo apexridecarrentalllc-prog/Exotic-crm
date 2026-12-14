@@ -48,6 +48,8 @@ export default function DashboardPage() {
     );
   }
 
+  const showMoney = data?.stats.financialVisible !== false;
+
   return (
     <div className="space-y-6">
       {data && (
@@ -63,23 +65,25 @@ export default function DashboardPage() {
           stats={data?.stats ?? null}
           loading={isLoading}
         />
-        <div className="mt-4">
-          <NetProfitCard />
-        </div>
+        {showMoney && (
+          <div className="mt-4">
+            <NetProfitCard />
+          </div>
+        )}
       </section>
 
       <section className="grid gap-6 lg:grid-cols-[1fr_1fr] xl:grid-cols-[6fr_4fr]">
-        <RevenueChart data={data?.monthlyRevenue ?? []} loading={isLoading} />
+        {showMoney && <RevenueChart data={data?.monthlyRevenue ?? []} loading={isLoading} />}
         <ShipmentStatusChart data={data?.shipmentsByStatus ?? []} loading={isLoading} />
       </section>
 
       <section className="grid gap-6 lg:grid-cols-[1fr_1fr]">
         <RecentShipments data={data?.recentShipments ?? []} loading={isLoading} />
-        <OverdueInvoices data={data?.overdueInvoicesList ?? []} loading={isLoading} />
+        {showMoney && <OverdueInvoices data={data?.overdueInvoicesList ?? []} loading={isLoading} />}
       </section>
 
       <section className="grid gap-6 lg:grid-cols-[1fr_1fr]">
-        <TopCompaniesChart data={data?.topCompaniesByRevenue ?? []} loading={isLoading} />
+        {showMoney && <TopCompaniesChart data={data?.topCompaniesByRevenue ?? []} loading={isLoading} />}
         <QuickActions />
       </section>
     </div>

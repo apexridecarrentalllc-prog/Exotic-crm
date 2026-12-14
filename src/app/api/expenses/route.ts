@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { withAuth, createAuditLog } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
-import { toNum } from "@/lib/utils";
+import { toNum, safeInt } from "@/lib/utils";
 import { expenseSchema } from "@/lib/validations";
 import { generateExpenseNumber } from "@/lib/invoice-number";
 import { EXPENSE_CATEGORIES, EXPENSE_METHODS } from "@/lib/expense-categories";
@@ -12,8 +12,8 @@ import { escapeRegex } from "@/lib/search";
 async function getHandler(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const page = Math.max(1, parseInt(searchParams.get("page") ?? "1", 10) || 1);
-    const pageSize = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") ?? "10", 10) || 10));
+    const page = Math.max(1, safeInt(searchParams.get("page"), 1) || 1);
+    const pageSize = Math.min(100, Math.max(1, safeInt(searchParams.get("limit"), 10) || 10));
     const search = searchParams.get("search")?.trim();
     const category = searchParams.get("category");
     const method = searchParams.get("method");

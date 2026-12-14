@@ -53,8 +53,8 @@ async function postHandler(
 
     const sentAt = new Date();
     if (isFirstSend) {
-      await prisma.invoice.update({
-        where: { id },
+      await prisma.invoice.updateMany({
+        where: { id, status: "DRAFT" },
         data: { status: "SENT", sentAt },
       });
     }

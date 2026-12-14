@@ -11,9 +11,11 @@ import { Label } from "@/components/ui/Label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { InvoiceLineItemsEditor, type LineItemRow } from "@/components/invoices/InvoiceLineItemsEditor";
 import { InvoiceTotals } from "@/components/invoices/InvoiceTotals";
+import { TaxRateInput } from "@/components/invoices/TaxRateInput";
 import { InvoicePreview } from "@/components/invoices/InvoicePreview";
 import { AlertTriangle } from "lucide-react";
 import toast from "react-hot-toast";
+import { roundMoney } from "@/lib/money";
 import { showSendFeedback } from "@/lib/invoice-send-feedback";
 
 type ShipmentOption = {
@@ -54,6 +56,8 @@ export default function NewInvoicePage() {
   const [lineItems, setLineItems] = React.useState<LineItemRow[]>([
     { description: "", quantity: 1, unitRate: 0, taxRate: 0 },
   ]);
+  const [taxRate, setTaxRate] = React.useState(0);
+  const [notes, setNotes] = React.useState("");
   const [isSubmitting, setIsSubmitting] = React.useState(false);
 
   const { data: shipmentsData } = useQuery({
@@ -85,7 +89,8 @@ export default function NewInvoicePage() {
     () => lineItems.reduce((s, row) => s + row.quantity * row.unitRate, 0),
     [lineItems]
   );
-  const totalAmount = subtotal;
+  const taxAmount = roundMoney((subtotal * taxRate) / 100);
+  const totalAmount = roundMoney(subtotal + taxAmount);
 
   const canProceedStep1 = selectedShipment && selectedCompanyId;
   const canProceedStep2 = lineItems.some(
@@ -105,7 +110,8 @@ export default function NewInvoicePage() {
         companyId: selectedCompanyId,
         dueDate: new Date(issueDate).toISOString(),
         currency: "AED",
-        taxRate: 0,
+        taxRate,
+        notes: notes.trim() || undefined,
         withholdingTax: 0,
         lineItems: lineItems
           .filter((r) => r.description.trim())
@@ -248,6 +254,22 @@ export default function NewInvoicePage() {
                 <Input type="date" value={issueDate} onChange={(e) => setIssueDate(e.target.value)} />
               </div>
               <InvoiceLineItemsEditor items={lineItems} onChange={setLineItems} />
+              <div className="space-y-2 sm:max-w-xs">
+                <Label htmlFor="new-tax-rate">Tax %</Label>
+                <TaxRateInput id="new-tax-rate" value={taxRate} onChange={setTaxRate} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="new-notes">Notes</Label>
+                <textarea
+                  id="new-notes"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  maxLength={2000}
+                  rows={3}
+                  placeholder="Optional note shown with the invoice"
+                  className="flex w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+                />
+              </div>
               <div className="flex justify-between">
                 <Button variant="outline" onClick={() => setStep(1)}>Back</Button>
                 <Button onClick={() => setStep(3)} disabled={!canProceedStep2}>Next: Review</Button>
@@ -262,6 +284,8 @@ export default function NewInvoicePage() {
               <CardContent>
                 <InvoiceTotals
                   subtotal={subtotal}
+                  taxRate={taxRate}
+                  taxAmount={taxAmount}
                   totalAmount={totalAmount}
                 />
               </CardContent>
@@ -272,6 +296,9 @@ export default function NewInvoicePage() {
               lineItems={lineItems}
               issueDate={issueDate}
               subtotal={subtotal}
+              taxRate={taxRate}
+              taxAmount={taxAmount}
+              notes={notes}
               totalAmount={totalAmount}
               isPreview
             />
@@ -291,6 +318,8 @@ export default function NewInvoicePage() {
             </p>
             <InvoiceTotals
               subtotal={subtotal}
+              taxRate={taxRate}
+              taxAmount={taxAmount}
               totalAmount={totalAmount}
             />
             <div className="flex flex-wrap gap-3">

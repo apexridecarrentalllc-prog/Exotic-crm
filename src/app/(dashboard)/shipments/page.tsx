@@ -62,6 +62,7 @@ type ApiResponse = {
   page: number;
   limit: number;
   totalPages: number;
+  financialVisible?: boolean;
 };
 
 type StatsResponse = { active: number; importCount: number; exportCount: number; urgent: number };
@@ -201,7 +202,7 @@ export default function ShipmentsPage() {
   const hasFilters =
     search || status || type || companyId || urgentOnly || startDate || endDate;
 
-  const columns: DataTableColumn<ShipmentRow>[] = [
+  const allColumns: DataTableColumn<ShipmentRow>[] = [
     {
       id: "reference",
       header: "Reference #",
@@ -380,6 +381,8 @@ export default function ShipmentsPage() {
       ),
     },
   ];
+  // Outstanding amounts are financial data; roles without access do not see that column.
+  const columns = data?.financialVisible === false ? allColumns.filter((c) => c.id !== "outstanding") : allColumns;
 
   return (
     <div className="space-y-6">

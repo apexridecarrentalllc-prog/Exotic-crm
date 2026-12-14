@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
+import { lockInvoice, serializedTransaction } from "@/lib/serialized-transaction";
 import { createAuditLog } from "@/lib/auth-helpers";
-import { updateInvoiceSchema } from "@/lib/validations";
+import { updateInvoiceSchema, MAX_AMOUNT } from "@/lib/validations";
 import { toNum } from "@/lib/utils";
 import { roundMoney } from "@/lib/money";
 import { startOfDay } from "date-fns";
@@ -91,29 +92,6 @@ async function patchHandler(
   }
 
   try {
-    const existing = await prisma.invoice.findUnique({
-      where: { id },
-      include: {
-        lineItems: { orderBy: { sortOrder: "asc" } },
-        company: { select: { name: true } },
-        shipment: { select: { referenceNumber: true } },
-        _count: { select: { payments: true, creditNotes: true } },
-      },
-    });
-    if (!existing) {
-      return NextResponse.json(
-        { error: "Not Found", message: "Invoice not found" },
-        { status: 404 }
-      );
-    }
-
-    if (!EDITABLE_STATUSES.includes(existing.status)) {
-      return NextResponse.json(
-        { error: "Forbidden", message: "Paid or cancelled invoices cannot be edited" },
-        { status: 403 }
-      );
-    }
-
     const body = await request.json();
     const parsed = updateInvoiceSchema.safeParse(body);
     if (!parsed.success) {
@@ -129,99 +107,132 @@ async function patchHandler(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const data = parsed.data;
-    const paid = roundMoney(toNum(existing.paidAmount));
-
-    // Company / shipment: only while no money or credit has been booked against the invoice.
-    const newCompanyId = data.companyId ?? existing.companyId;
-    const newShipmentId = data.shipmentId ?? existing.shipmentId;
-    const partiesChanged = newCompanyId !== existing.companyId || newShipmentId !== existing.shipmentId;
-    let newCompanyName = existing.company.name;
-    let newShipmentRef = existing.shipment.referenceNumber;
-    if (partiesChanged) {
-      if (existing._count.payments > 0 || existing._count.creditNotes > 0) {
+    // Read, check and save in one transaction, so a payment or cancel made at the same moment is
+    // never overwritten with the old balance or status.
+    const outcome = await serializedTransaction(async (tx) => {
+      await lockInvoice(tx, id);
+      const existing = await tx.invoice.findUnique({
+        where: { id },
+        include: {
+          lineItems: { orderBy: { sortOrder: "asc" } },
+          company: { select: { name: true } },
+          shipment: { select: { referenceNumber: true } },
+          _count: { select: { payments: true, creditNotes: true } },
+        },
+      });
+      if (!existing) {
         return NextResponse.json(
-          { error: "Forbidden", message: "Company and shipment cannot be changed once payments or credit notes exist" },
-          { status: 403 }
-        );
-      }
-      const [company, shipment] = await Promise.all([
-        prisma.company.findUnique({ where: { id: newCompanyId }, select: { name: true } }),
-        prisma.shipment.findUnique({ where: { id: newShipmentId }, select: { referenceNumber: true } }),
-      ]);
-      if (!company || !shipment) {
-        return NextResponse.json(
-          { error: "Not Found", message: !company ? "Company not found" : "Shipment not found" },
+          { error: "Not Found", message: "Invoice not found" },
           { status: 404 }
         );
       }
-      newCompanyName = company.name;
-      newShipmentRef = shipment.referenceNumber;
-    }
 
-    // Totals: recomputed only when line items are sent; never below what is already paid.
-    let subtotal = roundMoney(toNum(existing.subtotal));
-    let lineItemData: {
-      description: string;
-      quantity: number;
-      unitRate: number;
-      amount: number;
-      taxRate: number;
-      sortOrder: number;
-    }[] | null = null;
-    if (data.lineItems && data.lineItems.length > 0) {
-      subtotal = 0;
-      lineItemData = data.lineItems.map((line, i) => {
-        const amount = roundMoney(line.quantity * line.unitRate);
-        subtotal = roundMoney(subtotal + amount);
-        return {
-          description: line.description,
-          quantity: line.quantity,
-          unitRate: line.unitRate,
-          amount,
-          taxRate: 0,
-          sortOrder: i,
-        };
-      });
-    }
-    const totalAmount = subtotal;
-    if (totalAmount < paid) {
-      return NextResponse.json(
-        { error: "Bad Request", message: `Total cannot be lower than the amount already paid (${paid})` },
-        { status: 400 }
-      );
-    }
-    const balanceAmount = roundMoney(totalAmount - paid);
-    const dueDate = data.dueDate ?? existing.dueDate;
+      if (!EDITABLE_STATUSES.includes(existing.status)) {
+        return NextResponse.json(
+          { error: "Forbidden", message: "Paid or cancelled invoices cannot be edited" },
+          { status: 403 }
+        );
+      }
 
-    // Keep the status consistent with the new balance and due date.
-    let status = existing.status;
-    if (existing.status !== "DRAFT") {
-      if (balanceAmount <= 0) status = "PAID";
-      else if (existing.status === "OVERDUE" && dueDate < startOfDay(new Date())) status = "OVERDUE";
-      else status = paid > 0 ? "PARTIALLY_PAID" : "SENT";
-    }
+      const data = parsed.data;
+      const paid = roundMoney(toNum(existing.paidAmount));
 
-    const notes = data.notes !== undefined ? data.notes : existing.notes;
+      // Company / shipment: only while no money or credit has been booked against the invoice.
+      const newCompanyId = data.companyId ?? existing.companyId;
+      const newShipmentId = data.shipmentId ?? existing.shipmentId;
+      const partiesChanged = newCompanyId !== existing.companyId || newShipmentId !== existing.shipmentId;
+      let newCompanyName = existing.company.name;
+      let newShipmentRef = existing.shipment.referenceNumber;
+      if (partiesChanged) {
+        if (existing._count.payments > 0 || existing._count.creditNotes > 0) {
+          return NextResponse.json(
+            { error: "Forbidden", message: "Company and shipment cannot be changed once payments or credit notes exist" },
+            { status: 403 }
+          );
+        }
+        const [company, shipment] = await Promise.all([
+          tx.company.findUnique({ where: { id: newCompanyId }, select: { name: true } }),
+          tx.shipment.findUnique({ where: { id: newShipmentId }, select: { referenceNumber: true } }),
+        ]);
+        if (!company || !shipment) {
+          return NextResponse.json(
+            { error: "Not Found", message: !company ? "Company not found" : "Shipment not found" },
+            { status: 404 }
+          );
+        }
+        newCompanyName = company.name;
+        newShipmentRef = shipment.referenceNumber;
+      }
 
-    // Revision trail for the fields that actually changed.
-    const revisions: { fieldChanged: string; oldValue: string | null; newValue: string | null }[] = [];
-    const track = (field: string, oldValue: string | null, newValue: string | null) => {
-      if (oldValue !== newValue) revisions.push({ fieldChanged: field, oldValue, newValue });
-    };
-    track("company", existing.company.name, newCompanyName);
-    track("shipment", existing.shipment.referenceNumber, newShipmentRef);
-    track("dueDate", dateOnly(existing.dueDate), dateOnly(dueDate));
-    track("notes", existing.notes ?? null, notes ?? null);
-    if (lineItemData) {
-      const summary = (items: { description: string; quantity: number; unitRate: number }[]) =>
-        items.map((l) => `${l.description} x${toNum(l.quantity)} @ ${toNum(l.unitRate)}`).join("; ").slice(0, 900);
-      track("lineItems", summary(existing.lineItems), summary(lineItemData));
-    }
-    track("totalAmount", String(toNum(existing.totalAmount)), String(totalAmount));
-    track("status", existing.status, status);
+      // Totals: recomputed only when line items are sent; never below what is already paid.
+      let subtotal = roundMoney(toNum(existing.subtotal));
+      let lineItemData: {
+        description: string;
+        quantity: number;
+        unitRate: number;
+        amount: number;
+        taxRate: number;
+        sortOrder: number;
+      }[] | null = null;
+      if (data.lineItems && data.lineItems.length > 0) {
+        subtotal = 0;
+        lineItemData = data.lineItems.map((line, i) => {
+          const amount = roundMoney(line.quantity * line.unitRate);
+          subtotal = roundMoney(subtotal + amount);
+          return {
+            description: line.description,
+            quantity: line.quantity,
+            unitRate: line.unitRate,
+            amount,
+            taxRate: 0,
+            sortOrder: i,
+          };
+        });
+      }
+      // Tax follows the (possibly new) rate; without a new rate the invoice keeps its current one.
+      const taxRate = data.taxRate ?? toNum(existing.taxRate);
+      const taxAmount = roundMoney((subtotal * taxRate) / 100);
+      const totalAmount = roundMoney(subtotal + taxAmount);
+      if (totalAmount > MAX_AMOUNT) {
+        return NextResponse.json({ error: "Bad Request", message: "Invoice total is too large" }, { status: 400 });
+      }
+      if (totalAmount < paid) {
+        return NextResponse.json(
+          { error: "Bad Request", message: `Total cannot be lower than the amount already paid (${paid})` },
+          { status: 400 }
+        );
+      }
+      const balanceAmount = roundMoney(totalAmount - paid);
+      const dueDate = data.dueDate ?? existing.dueDate;
 
-    await prisma.$transaction(async (tx) => {
+      // Keep the status consistent with the new balance and due date.
+      let status = existing.status;
+      if (existing.status !== "DRAFT") {
+        if (balanceAmount <= 0) status = "PAID";
+        else if (existing.status === "OVERDUE" && dueDate < startOfDay(new Date())) status = "OVERDUE";
+        else status = paid > 0 ? "PARTIALLY_PAID" : "SENT";
+      }
+
+      const notes = data.notes !== undefined ? data.notes : existing.notes;
+
+      // Revision trail for the fields that actually changed.
+      const revisions: { fieldChanged: string; oldValue: string | null; newValue: string | null }[] = [];
+      const track = (field: string, oldValue: string | null, newValue: string | null) => {
+        if (oldValue !== newValue) revisions.push({ fieldChanged: field, oldValue, newValue });
+      };
+      track("company", existing.company.name, newCompanyName);
+      track("shipment", existing.shipment.referenceNumber, newShipmentRef);
+      track("dueDate", dateOnly(existing.dueDate), dateOnly(dueDate));
+      track("notes", existing.notes ?? null, notes ?? null);
+      if (lineItemData) {
+        const summary = (items: { description: string; quantity: number; unitRate: number }[]) =>
+          items.map((l) => `${l.description} x${toNum(l.quantity)} @ ${toNum(l.unitRate)}`).join("; ").slice(0, 900);
+        track("lineItems", summary(existing.lineItems), summary(lineItemData));
+      }
+      track("taxRate", String(toNum(existing.taxRate)), String(taxRate));
+      track("totalAmount", String(toNum(existing.totalAmount)), String(totalAmount));
+      track("status", existing.status, status);
+
       if (lineItemData) {
         await tx.invoiceLineItem.deleteMany({ where: { invoiceId: id } });
       }
@@ -232,8 +243,8 @@ async function patchHandler(
           shipmentId: newShipmentId,
           dueDate,
           currency: "AED",
-          taxRate: 0,
-          taxAmount: 0,
+          taxRate,
+          taxAmount,
           withholdingTax: 0,
           notes,
           subtotal,
@@ -248,7 +259,11 @@ async function patchHandler(
           data: revisions.map((r) => ({ ...r, invoiceId: id, changedById: userId })),
         });
       }
+
+      return { existing, totalAmount, status, revisions };
     });
+    if (outcome instanceof NextResponse) return outcome;
+    const { existing, totalAmount, status, revisions } = outcome;
 
     await createAuditLog(
       userId,
@@ -300,45 +315,49 @@ async function deleteHandler(
   }
 
   try {
-    const existing = await prisma.invoice.findUnique({
-      where: { id },
-      include: {
-        company: { select: { name: true } },
-        shipment: { select: { referenceNumber: true } },
-        _count: { select: { payments: true, creditNotes: true } },
-      },
-    });
-    if (!existing) {
-      return NextResponse.json(
-        { error: "Not Found", message: "Invoice not found" },
-        { status: 404 }
-      );
-    }
-    // Money or credit already booked against the invoice must not silently disappear.
-    if (existing._count.payments > 0) {
-      return NextResponse.json(
-        { error: "Forbidden", message: "This invoice has payments recorded and cannot be deleted. Cancel it instead if it was raised by mistake." },
-        { status: 403 }
-      );
-    }
-    if (existing._count.creditNotes > 0) {
-      return NextResponse.json(
-        { error: "Forbidden", message: "This invoice has credit notes and cannot be deleted" },
-        { status: 403 }
-      );
-    }
-
     const session = await (await import("@/lib/auth")).auth();
     const userId = session?.user?.id;
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    // Line items and revisions are removed with the invoice (cascade); drop its notifications too.
-    await prisma.$transaction([
-      prisma.notification.deleteMany({ where: { relatedType: "Invoice", relatedId: id } }),
-      prisma.invoice.delete({ where: { id } }),
-    ]);
+    const outcome = await serializedTransaction(async (tx) => {
+      await lockInvoice(tx, id);
+      const existing = await tx.invoice.findUnique({
+        where: { id },
+        include: {
+          company: { select: { name: true } },
+          shipment: { select: { referenceNumber: true } },
+          _count: { select: { payments: true, creditNotes: true } },
+        },
+      });
+      if (!existing) {
+        return NextResponse.json(
+          { error: "Not Found", message: "Invoice not found" },
+          { status: 404 }
+        );
+      }
+      // Money or credit already booked against the invoice must not silently disappear.
+      if (existing._count.payments > 0) {
+        return NextResponse.json(
+          { error: "Forbidden", message: "This invoice has payments recorded and cannot be deleted. Cancel it instead if it was raised by mistake." },
+          { status: 403 }
+        );
+      }
+      if (existing._count.creditNotes > 0) {
+        return NextResponse.json(
+          { error: "Forbidden", message: "This invoice has credit notes and cannot be deleted" },
+          { status: 403 }
+        );
+      }
+
+      // Line items and revisions are removed with the invoice (cascade); drop its notifications too.
+      await tx.notification.deleteMany({ where: { relatedType: "Invoice", relatedId: id } });
+      await tx.invoice.delete({ where: { id } });
+      return { existing };
+    });
+    if (outcome instanceof NextResponse) return outcome;
+    const { existing } = outcome;
 
     await createAuditLog(
       userId,
@@ -366,7 +385,7 @@ async function deleteHandler(
   }
 }
 
-export const GET = withAuth(getHandler);
+export const GET = withAuth(getHandler, { roles: ["SUPER_ADMIN", "ADMIN", "ACCOUNTS_MANAGER"] });
 export const PATCH = withAuth(patchHandler, {
   roles: ["SUPER_ADMIN", "ADMIN", "ACCOUNTS_MANAGER"],
 });

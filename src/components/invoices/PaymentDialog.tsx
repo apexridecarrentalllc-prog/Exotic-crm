@@ -26,7 +26,7 @@ export interface PaymentDialogProps {
     referenceNumber?: string;
     bankName?: string;
     notes?: string;
-  }) => void;
+  }) => Promise<void>;
   isLoading?: boolean;
 }
 
@@ -46,9 +46,12 @@ export function PaymentDialog({
   const [referenceNumber, setReferenceNumber] = React.useState("");
   const [bankName, setBankName] = React.useState("");
   const [notes, setNotes] = React.useState("");
+  // A ref, because it changes at once: a second click arrives before any re-render.
+  const submitting = React.useRef(false);
 
   React.useEffect(() => {
     if (open) {
+      submitting.current = false;
       setAmount("");
       setPaymentDate(new Date().toISOString().slice(0, 10));
       setReferenceNumber("");
@@ -57,19 +60,26 @@ export function PaymentDialog({
     }
   }, [open]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const numAmount = parseFloat(amount);
     if (Number.isNaN(numAmount) || numAmount <= 0 || numAmount > remainingBalance) return;
-    onSubmit({
-      amount: numAmount,
-      paymentDate,
-      method,
-      referenceNumber: referenceNumber.trim() || undefined,
-      bankName: bankName.trim() || undefined,
-      notes: notes.trim() || undefined,
-    });
-    onOpenChange(false);
+    if (submitting.current) return;
+    submitting.current = true;
+    try {
+      await onSubmit({
+        amount: numAmount,
+        paymentDate,
+        method,
+        referenceNumber: referenceNumber.trim() || undefined,
+        bankName: bankName.trim() || undefined,
+        notes: notes.trim() || undefined,
+      });
+      onOpenChange(false);
+    } catch {
+      submitting.current = false;
+      // The error is already shown; keep the dialog open so nothing typed is lost.
+    }
   };
 
   return (

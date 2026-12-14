@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
+import { findCompanyWithSameName, lockCompanyNames, normalizeCompanyName } from "@/lib/company-name";
+import { serializedTransaction } from "@/lib/serialized-transaction";
+import { canViewFinancials } from "@/lib/auth-helpers";
 import { createAuditLog } from "@/lib/auth-helpers";
 import { companyUpdateSchema } from "@/lib/validations";
 import { toNum } from "@/lib/utils";
@@ -87,14 +90,17 @@ async function getHandler(
           })
         : [];
 
+    // Money figures only for roles that may see financial data; others get zeros, no invoices and a flag.
+    const session = await (await import("@/lib/auth")).auth();
+    const showMoney = canViewFinancials(session?.user?.role);
+
     return NextResponse.json({
       ...company,
-      financialSummary: {
-        totalInvoiced,
-        totalPaid,
-        outstanding,
-      },
-      recentInvoices: recentInvoices.map((inv) => ({
+      financialVisible: showMoney,
+      financialSummary: showMoney
+        ? { totalInvoiced, totalPaid, outstanding }
+        : { totalInvoiced: 0, totalPaid: 0, outstanding: 0 },
+      recentInvoices: (showMoney ? recentInvoices : []).map((inv) => ({
         id: inv.id,
         invoiceNumber: inv.invoiceNumber,
         status: inv.status,
@@ -152,6 +158,25 @@ async function patchHandler(
     }
 
     const { contacts, bankAccounts, ...companyData } = parsed.data;
+
+    // Only a real rename needs the check, so a company that already shares its name can still be edited.
+    if (companyData.name !== undefined) {
+      const newName = companyData.name;
+      const duplicate = await serializedTransaction(async (tx) => {
+        await lockCompanyNames(tx);
+        const current = await tx.company.findUnique({ where: { id }, select: { name: true } });
+        if (!current || normalizeCompanyName(current.name) === normalizeCompanyName(newName)) return null;
+        const other = await findCompanyWithSameName(newName, id, tx);
+        if (!other) await tx.company.update({ where: { id }, data: { name: newName } });
+        return other;
+      });
+      if (duplicate) {
+        return NextResponse.json(
+          { error: "Conflict", message: `A company named "${duplicate.name}" already exists.` },
+          { status: 409 }
+        );
+      }
+    }
 
     if (contacts !== undefined) {
       for (const c of contacts) {

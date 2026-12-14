@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { Prisma, ShipmentStatus, ShipmentType } from "@prisma/client";
-import { withAuth } from "@/lib/auth-helpers";
+import { withAuth, canViewFinancials } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
+import { allCompaniesExist } from "@/lib/company-exists";
 import { createAuditLog } from "@/lib/auth-helpers";
 import { createShipmentSchema } from "@/lib/validations";
-import { toNum } from "@/lib/utils";
+import { toNum, safeInt } from "@/lib/utils";
 import { generateShipmentRef } from "@/lib/shipment-ref";
 import { parseISO, isValid } from "date-fns";
 import { escapeRegex } from "@/lib/search";
+import { validateQuery } from "@/lib/query-params";
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 10;
@@ -28,6 +30,8 @@ const SHIPMENT_TYPES: ShipmentType[] = ["IMPORT", "EXPORT"];
 async function getHandler(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
+    const badQuery = validateQuery(searchParams, { companyId: { id: true } });
+    if (badQuery) return badQuery;
     const search = searchParams.get("search")?.trim() || undefined;
     const status = searchParams.get("status") as ShipmentStatus | undefined;
     const type = searchParams.get("type") as ShipmentType | undefined;
@@ -39,8 +43,8 @@ async function getHandler(request: NextRequest) {
         : isUrgentParam === "true";
     const startDateParam = searchParams.get("startDate");
     const endDateParam = searchParams.get("endDate");
-    const page = Math.max(1, parseInt(searchParams.get("page") ?? String(DEFAULT_PAGE), 10));
-    const limit = Math.min(50, Math.max(1, parseInt(searchParams.get("limit") ?? String(DEFAULT_LIMIT), 10)));
+    const page = Math.max(1, safeInt(searchParams.get("page"), DEFAULT_PAGE));
+    const limit = Math.min(50, Math.max(1, safeInt(searchParams.get("limit"), DEFAULT_LIMIT)));
     const sortBy = SORT_FIELDS.includes(searchParams.get("sortBy") as (typeof SORT_FIELDS)[number])
       ? (searchParams.get("sortBy") as (typeof SORT_FIELDS)[number])
       : "createdAt";
@@ -90,6 +94,9 @@ async function getHandler(request: NextRequest) {
     ]);
 
     const shipmentIds = shipments.map((s) => s.id);
+    // Invoiced and paid totals are financial data: other roles do not get them.
+    const session = await (await import("@/lib/auth")).auth();
+    const showMoney = canViewFinancials(session?.user?.role);
     const [invoiceSums, paymentSums] = await Promise.all([
       prisma.invoice.groupBy({
         by: ["shipmentId"],
@@ -126,8 +133,8 @@ async function getHandler(request: NextRequest) {
         assignedCompanies,
         currentStage,
         invoiceCount: s._count.invoices,
-        totalInvoiced: invoiceMap.get(s.id) ?? 0,
-        totalPaid: paymentMap.get(s.id) ?? 0,
+        totalInvoiced: showMoney ? invoiceMap.get(s.id) ?? 0 : 0,
+        totalPaid: showMoney ? paymentMap.get(s.id) ?? 0 : 0,
         _count: undefined,
       };
     });
@@ -138,6 +145,7 @@ async function getHandler(request: NextRequest) {
       page,
       limit,
       totalPages: Math.ceil(total / limit),
+      financialVisible: showMoney,
     });
   } catch (error) {
     console.error("GET /api/shipments:", error);
@@ -163,6 +171,10 @@ async function postHandler(request: NextRequest) {
     const userId = session?.user?.id;
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    if (!(await allCompaniesExist((parsed.data.stages ?? []).map((st) => st.companyId)))) {
+      return NextResponse.json({ error: "Not Found", message: "Company not found" }, { status: 404 });
     }
 
     const ref = await generateShipmentRef(parsed.data.type);

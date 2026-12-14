@@ -12,6 +12,8 @@ export interface DashboardStatsData {
   totalCustomerCredit?: number;
   overdueInvoices: number;
   shipmentsThisMonth: number;
+  /** False for roles without access to financial data: the money cards are then left out. */
+  financialVisible?: boolean;
 }
 
 const formatter = new Intl.NumberFormat("en-US", {
@@ -46,6 +48,7 @@ export function DashboardStats({
   }
 
   if (!stats) return null;
+  const showMoney = stats.financialVisible !== false;
 
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -55,36 +58,46 @@ export function DashboardStats({
         icon={Package}
         color="blue"
       />
-      <StatCard
-        title="Invoiced This Month"
-        value={`AED ${formatter.format(stats.totalInvoicedThisMonth)}`}
-        icon={FileText}
-        color="purple"
-      />
-      <StatCard
-        title="Collected This Month"
-        value={`AED ${formatter.format(stats.totalCollectedThisMonth)}`}
-        icon={CheckCircle}
-        color="green"
-      />
-      <StatCard
-        title="Receivable"
-        value={`AED ${formatter.format(stats.totalOutstanding)}`}
-        icon={Clock}
-        color="yellow"
-      />
-      <StatCard
-        title="Customer Credit"
-        value={`AED ${formatter.format(stats.totalCustomerCredit ?? 0)}`}
-        icon={Wallet}
-        color="green"
-      />
-      <StatCard
-        title="Overdue Invoices"
-        value={formatter.format(stats.overdueInvoices)}
-        icon={AlertTriangle}
-        color="red"
-      />
+      {showMoney && (
+        <StatCard
+          title="Invoiced This Month"
+          value={`AED ${formatter.format(stats.totalInvoicedThisMonth)}`}
+          icon={FileText}
+          color="purple"
+        />
+      )}
+      {showMoney && (
+        <StatCard
+          title="Collected This Month"
+          value={`AED ${formatter.format(stats.totalCollectedThisMonth)}`}
+          icon={CheckCircle}
+          color="green"
+        />
+      )}
+      {showMoney && (
+        <StatCard
+          title="Receivable"
+          value={`AED ${formatter.format(stats.totalOutstanding)}`}
+          icon={Clock}
+          color="yellow"
+        />
+      )}
+      {showMoney && (
+        <StatCard
+          title="Customer Credit"
+          value={`AED ${formatter.format(stats.totalCustomerCredit ?? 0)}`}
+          icon={Wallet}
+          color="green"
+        />
+      )}
+      {showMoney && (
+        <StatCard
+          title="Overdue Invoices"
+          value={formatter.format(stats.overdueInvoices)}
+          icon={AlertTriangle}
+          color="red"
+        />
+      )}
       <StatCard
         title="Shipments This Month"
         value={formatter.format(stats.shipmentsThisMonth)}
